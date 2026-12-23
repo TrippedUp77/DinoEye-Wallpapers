@@ -45,8 +45,6 @@ These are short, sequential measurements on one integrated-GPU system, not unive
 
 ### Red Iris Raptor native benchmark
 
-### Amber native benchmark
-
 | Metric | HTML / WebView2 | Native DX12 |
 | --- | ---: | ---: |
 | Mean working set | 562.92 MiB | 135.13 MiB |
