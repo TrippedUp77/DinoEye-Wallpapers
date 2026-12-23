@@ -1,0 +1,12 @@
+{
+  "AppVersion": "2.2.1.0",
+  "Title": "DinoEye Amber - Native DX12",
+  "Desc": "Amber ASCII raptor. Move to narrow the pupil, click to send a shockwave.",
+  "Author": "TrippedUp77",
+  "License": "MIT",
+  "Type": 0,
+  "FileName": "DinoEye.exe",
+  "IsAbsolutePath": false,
+  "Thumbnail": "thumbnail.jpg",
+  "Arguments": ""
+}

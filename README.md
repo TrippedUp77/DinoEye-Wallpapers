@@ -1,30 +1,40 @@
 # DinoEye Wallpapers
 
-Two interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
+Interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
 
 | Edition | Style | Download |
 | --- | --- | --- |
-| CrimsonDinoEye 1.0 | Red and silver ASCII, final optimized renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
+| DinoEye Amber Native v0.1.0 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.1.0-native) |
+| CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
 | ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [ColoredDinoEye.zip](releases/ColoredDinoEye.zip) |
 
-## Features
+## Native edition
 
-- Animated ASCII rendering on a pure black background.
-- Mouse-driven gaze, pupil narrowing with movement, idle blinking and a click shockwave.
-- Local, self-contained HTML; no external assets or server required.
-- Crimson is the primary optimized edition; Colored is an alternate style and does not contain Crimson's final optimization pass.
+The native Amber edition uses a single Rust executable and DirectX 12 instead of a web player. It retains cursor tracking, pupil response, idle gaze, blinking, click shockwaves, and a black OLED-friendly background.
+
+Tested inside Lively on Windows 11 at 3840 × 2400, targeting 60 FPS.
+
+| Metric | HTML / WebView2 | Native DX12 |
+| --- | ---: | ---: |
+| Mean working set | 586.0 MiB | 129.3 MiB |
+| Mean private committed RAM | 338.9 MiB | 116.0 MiB |
+| CPU (% of one logical processor) | 28.04% | 1.88% |
+| Mean GPU 3D engine utilisation | 15.46% | 7.88% |
+| Render cadence | 60 FPS | 60 FPS |
+
+These are short, sequential measurements on one integrated-GPU system, not universal performance guarantees. See the [benchmark methodology and limitations](editions/DinoEye-Amber-Native/BENCHMARK.md) and [native source and build instructions](editions/DinoEye-Amber-Native).
 
 ## Install
 
-Download one ZIP and drag it into Lively Wallpaper. Do not extract it first. Each ZIP contains the HTML, Lively metadata, and thumbnail.
+**Native edition:** use the Windows installer edition of Lively (not its Microsoft Store edition). Download the native release ZIP and drag it into the library. The executable is unsigned; inspect or build from source if preferred. Manual pause is not supported by this application-wallpaper player; the native edition automatically sleeps when fully covered by a foreground window.
+
+**HTML editions:** download one ZIP and drag it into Lively Wallpaper. Do not extract it first. The HTML packages are self-contained.
 
 ## Credits
 
-Design direction: Tripped. Implementation and tests: OpenAI Codex (Astra).
-The final procedural reptilian design and colorways are by Tripped. No reference footage is included.
-
-This repository contains only the final editions. Development history is preserved separately.
+Project design direction and maintenance: TrippedUp77.
+The final procedural reptilian design and colourways are by TrippedUp77. No reference footage is included.
 
 ## License
 
-Licensed under the [MIT License](LICENSE). Both downloadable ZIPs include the license notice.
+Licensed under the [MIT License](LICENSE). The native release includes applicable third-party license notices.
