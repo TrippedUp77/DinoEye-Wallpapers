@@ -24,3 +24,7 @@ Design direction: Tripped. Implementation and tests: OpenAI Codex (Astra).
 The final procedural reptilian design and colorways are by Tripped. No reference footage is included.
 
 This repository contains only the final editions. Development history is preserved separately.
+
+## License
+
+Licensed under the [MIT License](LICENSE). Both downloadable ZIPs include the license notice.
