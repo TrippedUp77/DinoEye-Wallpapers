@@ -1,0 +1,11 @@
+{
+  "AppVersion": "2.8.1.0",
+  "Title": "CrimsonDinoEye",
+  "Desc": "Move to narrow the pupil. Stop to relax it. Click for a shockwave.",
+  "Author": "OpenAI Codex",
+  "Type": 1,
+  "FileName": "CrimsonDinoEye.html",
+  "Thumbnail": "thumbnail.jpg",
+  "IsAbsolutePath": false,
+  "Arguments": "--pause-event true"
+}

@@ -1,0 +1,11 @@
+{
+  "AppVersion": "2.8.1.0",
+  "Title": "ColoredDinoEye",
+  "Desc": "An amber dinosaur eye in scrolling ASCII. Move to narrow the pupil, stop to relax it, click for a shockwave.",
+  "Author": "OpenAI Codex",
+  "Type": 1,
+  "FileName": "ColoredDinoEye.html",
+  "Thumbnail": "thumbnail.jpg",
+  "IsAbsolutePath": false,
+  "Arguments": "--pause-event true"
+}
