@@ -4,9 +4,13 @@ Native port of the corrected soft-reflection amber edition. The original project
 
 ![DinoEye Amber Native animated preview](preview.gif)
 
+[Download the input-fix maintenance release](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.1-native-inputfix)
+
+**Input compatibility:** this build handles forwarded wallpaper button messages without capturing Explorer mouse input. Cursor tracking, click shockwaves, and native rendering remain intact. Keep Lively mouse interaction enabled. See [maintenance benchmark](../../INPUT-FIX-BENCHMARK.md).
+
 ## Installation
 
-Use the Windows installer edition of Lively. Select **DinoEye Amber - Native DX12** if already installed, or drop **DinoEye-Amber-DX12.zip** onto the Lively Library. The ZIP contains an unsigned executable. Inspect the source or build locally before running if desired. Use Lively mouse input forwarding. Move the mouse over the desktop to narrow the pupil and left-click for a shockwave. After five seconds the eye looks around on its own. The original web wallpaper remains available.
+Use the Windows installer edition of Lively. Select **DinoEye Amber - Native DX12 (Input Fix)** if already installed, or drop **DinoEye-Amber-DX12-InputFix.zip** onto the Lively Library. The ZIP contains an unsigned executable. Inspect the source or build locally before running if desired. Use Lively mouse input forwarding. Move the mouse over the desktop to narrow the pupil and left-click for a shockwave. After five seconds the eye looks around on its own. The original web wallpaper remains available.
 
 Lively 2.2.1.0 does not suspend Type 0 applications on manual pause. The program checks for coverage by the foreground window every 350 ms, waits on minimize and occlusion, and holds its animation clock during long gaps. A combination of several partial windows may evade detection. Use Close Wallpaper to stop it completely. Visible idle scrolling is intentionally 60 Hz. The idle path skips settled tracking and reflex math.
 

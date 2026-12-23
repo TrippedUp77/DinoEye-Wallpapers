@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod gpu;
+mod input;
 mod motion;
 mod visibility;
 use motion::Motion;
@@ -42,6 +43,10 @@ impl ApplicationHandler for App {
             attr = attr.with_inner_size(PhysicalSize::new(3840, 2400));
         }
         let win = Arc::new(el.create_window(attr).unwrap());
+        assert!(
+            input::install(&win),
+            "could not install wallpaper mouse handler"
+        );
         self.size = win.inner_size();
         self.gpu = Some(pollster::block_on(gpu::Gpu::new(win.clone())));
         self.window = Some(win);
@@ -92,6 +97,7 @@ impl ApplicationHandler for App {
                 self.covered = visibility::covered(win);
             }
             if self.covered {
+                input::take_click();
                 self.due = self.check;
                 el.set_control_flow(ControlFlow::WaitUntil(self.check));
                 return;
@@ -101,6 +107,9 @@ impl ApplicationHandler for App {
                 self.motion.resume()
             }
             self.last = now;
+            if input::take_click() && !self.still {
+                self.motion.click();
+            }
             let p = if self.still {
                 [0., 0., 0., 1., 11.8, 16., 0., 0.]
             } else {

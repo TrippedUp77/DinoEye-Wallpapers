@@ -1,3 +1,5 @@
+> Original native-release measurements before the mouse-capture maintenance patch. See the [maintenance benchmark](../../INPUT-FIX-BENCHMARK.md) for measurements of the patched build.
+
 # DinoEye Amber · native comparison
 
 Windows 11 Home build 26300, Intel Arc 140V, 3840×2400 at 120 Hz, Lively installer 2.2.1.0. Both players target 60 FPS.

@@ -4,8 +4,8 @@ Interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
 
 | Edition | Style | Download |
 | --- | --- | --- |
-| Red Iris Raptor Native v0.2.0 | Red and silver, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.0-native-red) |
-| DinoEye Amber Native v0.1.0 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.1.0-native) |
+| Red Iris Raptor Native v0.2.1 | Red and silver, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/Red-Iris-Raptor-DX12-InputFix.zip) |
+| DinoEye Amber Native v0.2.1 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/DinoEye-Amber-DX12-InputFix.zip) |
 | CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
 | ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [ColoredDinoEye.zip](releases/ColoredDinoEye.zip) |
 
@@ -26,6 +26,8 @@ Each preview is captured from the corresponding edition of the wallpaper.
 ![ColoredDinoEye animated preview](editions/ColoredDinoEye/preview.gif)
 
 ## Native editions
+
+**v0.2.1 maintenance update:** both native builds now avoid mouse capture when embedded in Lively. [See the release](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.1-native-inputfix) and [patched build benchmarks](INPUT-FIX-BENCHMARK.md). Earlier releases remain available in the Releases tab; the historical HTML comparisons below were measured before this input-only patch.
 
 Both native editions use a single Rust executable and DirectX 12 instead of a web player. They retain cursor tracking, pupil response, idle gaze, blinking, click shockwaves, and a black OLED-friendly background.
 

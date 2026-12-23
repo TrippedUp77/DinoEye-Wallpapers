@@ -1,3 +1,5 @@
+> Original native-release measurements before the mouse-capture maintenance patch. See the [maintenance benchmark](../../INPUT-FIX-BENCHMARK.md) for measurements of the patched build.
+
 # Red Iris Raptor native comparison
 
 Windows 11, Lively installer 2.2.1.0, Intel Arc 140V, 3840×2400. The HTML from Desktop/Creative/Red-Iris-Raptor-Optimized.zip matched the installed web edition by SHA-256. The new renderer uses winit and wgpu DX12 with the red edition's original artwork, reflections and motion parameters.
