@@ -2,6 +2,8 @@
 
 Native port of the corrected soft-reflection amber edition. The original project and HTML builds are unchanged. The program uses winit and wgpu on DirectX 12 with one resizable borderless window. Lively controls its placement. No network, browser, WebView, WASM, plugins or asset downloads are required by the executable.
 
+![DinoEye Amber Native animated preview](preview.gif)
+
 ## Installation
 
 Use the Windows installer edition of Lively. Select **DinoEye Amber - Native DX12** if already installed, or drop **DinoEye-Amber-DX12.zip** onto the Lively Library. The ZIP contains an unsigned executable. Inspect the source or build locally before running if desired. Use Lively mouse input forwarding. Move the mouse over the desktop to narrow the pupil and left-click for a shockwave. After five seconds the eye looks around on its own. The original web wallpaper remains available.

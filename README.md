@@ -8,6 +8,19 @@ Interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
 | CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
 | ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [ColoredDinoEye.zip](releases/ColoredDinoEye.zip) |
 
+## Animated previews
+
+Each preview is captured from the corresponding edition of the wallpaper.
+
+### DinoEye Amber Native — Rust / DirectX 12
+![DinoEye Amber Native animated preview](editions/DinoEye-Amber-Native/preview.gif)
+
+### CrimsonDinoEye — red and silver HTML
+![CrimsonDinoEye animated preview](editions/CrimsonDinoEye/preview.gif)
+
+### ColoredDinoEye — amber HTML
+![ColoredDinoEye animated preview](editions/ColoredDinoEye/preview.gif)
+
 ## Native edition
 
 The native Amber edition uses a single Rust executable and DirectX 12 instead of a web player. It retains cursor tracking, pupil response, idle gaze, blinking, click shockwaves, and a black OLED-friendly background.
