@@ -4,6 +4,7 @@ Interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
 
 | Edition | Style | Download |
 | --- | --- | --- |
+| Red Iris Raptor Native v0.2.0 | Red and silver, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.0-native-red) |
 | DinoEye Amber Native v0.1.0 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.1.0-native) |
 | CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
 | ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [ColoredDinoEye.zip](releases/ColoredDinoEye.zip) |
@@ -11,6 +12,9 @@ Interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
 ## Animated previews
 
 Each preview is captured from the corresponding edition of the wallpaper.
+
+### Red Iris Raptor Native - Rust / DirectX 12
+![Red Iris Raptor Native animated preview](editions/Red-Iris-Raptor-Native/preview.gif)
 
 ### DinoEye Amber Native — Rust / DirectX 12
 ![DinoEye Amber Native animated preview](editions/DinoEye-Amber-Native/preview.gif)
@@ -21,11 +25,13 @@ Each preview is captured from the corresponding edition of the wallpaper.
 ### ColoredDinoEye — amber HTML
 ![ColoredDinoEye animated preview](editions/ColoredDinoEye/preview.gif)
 
-## Native edition
+## Native editions
 
-The native Amber edition uses a single Rust executable and DirectX 12 instead of a web player. It retains cursor tracking, pupil response, idle gaze, blinking, click shockwaves, and a black OLED-friendly background.
+Both native editions use a single Rust executable and DirectX 12 instead of a web player. They retain cursor tracking, pupil response, idle gaze, blinking, click shockwaves, and a black OLED-friendly background.
 
 Tested inside Lively on Windows 11 at 3840 × 2400, targeting 60 FPS.
+
+### Amber native benchmark
 
 | Metric | HTML / WebView2 | Native DX12 |
 | --- | ---: | ---: |
@@ -36,6 +42,20 @@ Tested inside Lively on Windows 11 at 3840 × 2400, targeting 60 FPS.
 | Render cadence | 60 FPS | 60 FPS |
 
 These are short, sequential measurements on one integrated-GPU system, not universal performance guarantees. See the [benchmark methodology and limitations](editions/DinoEye-Amber-Native/BENCHMARK.md) and [native source and build instructions](editions/DinoEye-Amber-Native).
+
+### Red Iris Raptor native benchmark
+
+### Amber native benchmark
+
+| Metric | HTML / WebView2 | Native DX12 |
+| --- | ---: | ---: |
+| Mean working set | 562.92 MiB | 135.13 MiB |
+| Mean private committed RAM | 314.08 MiB | 116.89 MiB |
+| CPU (% of one logical processor) | 14.39% | 2.40% |
+| Mean GPU 3D engine utilisation | 14.36% | 5.62% |
+| Render cadence | 60 FPS | 60 FPS |
+
+See the [Red Iris source and build instructions](editions/Red-Iris-Raptor-Native) and [benchmark methodology and limitations](editions/Red-Iris-Raptor-Native/BENCHMARK.md).
 
 ## Install
 

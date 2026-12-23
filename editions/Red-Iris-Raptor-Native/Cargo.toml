@@ -1,0 +1,15 @@
+[package]
+name="RedRaptor"
+version="0.1.0"
+edition="2021"
+
+[dependencies]
+wgpu={version="24",default-features=false,features=["dx12","wgsl"]}
+winit="0.30"
+pollster="0.4"
+bytemuck="1"
+
+[profile.release]
+panic="abort"
+strip=true
+codegen-units=4

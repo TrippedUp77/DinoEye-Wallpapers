@@ -1,0 +1,12 @@
+{
+  "AppVersion": "2.2.1.0",
+  "Title": "Red Iris Raptor - Native DX12",
+  "Desc": "Red and silver ASCII raptor. Move to narrow the pupil, click to send a shockwave.",
+  "Author": "TrippedUp77",
+  "License": "MIT",
+  "Type": 0,
+  "FileName": "RedRaptor.exe",
+  "IsAbsolutePath": false,
+  "Thumbnail": "thumbnail.jpg",
+  "Arguments": ""
+}
