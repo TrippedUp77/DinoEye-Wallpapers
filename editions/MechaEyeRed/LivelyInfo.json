@@ -1,0 +1,11 @@
+{
+  "AppVersion": "2.8.1.0",
+  "Title": "MechaEyeRed",
+  "Desc": "A living crimson and pearl circuit eye made of scrolling ASCII glyphs. Layered radial fibres flex beneath a machined iris, mirrored capillaries wind through ivory tissue and a ruby triangle tracks the cursor. Left-click for a brief containment breach with eight simulated CRT terminals. All effects stay inside the wallpaper. Includes idle gaze, natural blinks, WebGL2, Canvas fallback and 3840 × 2400 output on 4K displays.",
+  "Author": "TrippedUp77",
+  "Type": 1,
+  "FileName": "MechaEyeRed.html",
+  "Thumbnail": "thumbnail.jpg",
+  "IsAbsolutePath": false,
+  "Arguments": "--pause-event true"
+}

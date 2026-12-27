@@ -1,0 +1,2391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>MechaEyeRed - Containment Breach</title>
+<style>
+*{box-sizing:border-box}
+html,body{width:100vw;height:100vh;overflow:hidden;margin:0;background:#000000}
+body{display:grid;place-items:center;user-select:none}
+main{position:relative;aspect-ratio:16 / 10;width:min(100vw,160vh)}
+canvas{position:absolute;width:100%;height:100%;display:block;pointer-events:none}
+</style>
+</head>
+<body>
+<main id="stage" aria-label="Interactive crimson ASCII eye that follows the cursor">
+<canvas id="term" aria-hidden="true"></canvas>
+<canvas id="socket"></canvas>
+<canvas id="fx" aria-hidden="true"></canvas>
+</main>
+<script>
+'use strict'
+const {sin,cos,sqrt,pow,abs,min,max,round,floor,hypot,atan2,PI,exp,ceil}=Math
+const TAU=PI*2
+const clamp=(x,a=0,b=1)=>max(a,min(b,x))
+const random=(a,b)=>a+Math.random()*(b-a)
+const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)}
+
+/* Logical art space is 200 x 125. The ASCII grid uses large cells: 120 x 75 on
+   smaller displays and 240 x 150 on 4K displays. Art canvases stay at 480 x 300
+   and 960 x 600 art pixels, so each glyph cell covers 4 x 4 art pixels. */
+const LW=200,LH=125
+const STAGE_W=min(window.innerWidth||1920,(window.innerHeight||1080)*1.6)
+const HI_RES=STAGE_W*(window.devicePixelRatio||1)>=3000||/[?&#]4k(?:$|[&=#])/.test(location.search+location.hash)
+const COLS=HI_RES?240:120,ROWS=HI_RES?150:75,APX=4
+const ARTW=COLS*APX,ARTH=ROWS*APX,AS=ARTW/LW
+const GAZE_X=24.5,GAZE_Y=8.8
+const EX=100,EY=61,HW=67,HU=30.4,HL=29.8
+const IRIS_R=38.8,IRIS_BOX=46,IRIS_PX=ceil(IRIS_BOX*2*AS)
+const PUPIL_BASE=17.2,PUPIL_MIN=12.0,TRI_SCALE=.8,EYE_SAT=1.9
+const PUPIL_RING_R=19.0,PUPIL_RING_SPIN=TAU/12
+/* Outer black data ring: a closed PCB meander in the red outer band, with
+   eight periods of two arcs at r=37.05 and r=35.55 joined by 45-degree
+   bends, sixteen round vias on the gaps, and sixteen branch test pads on
+   the spokes. White data dots run on the same curve. */
+const IRIS_CIRCUIT={ro:37.05,ri:35.55,half:.174,width:1.52,pad:1.78}
+const GLYPHS='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',GCOUNT=36
+const BAND=5
+const HALO_X=100,HALO_Y=60.5,HALO_RX=72,HALO_RY=37.5
+
+function surface(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
+function seeded(s){seed=s>>>0}
+let seed=1
+function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+function hash(a,b,c=0){
+ let n=Math.imul(a,374761393)+Math.imul(b,668265263)+Math.imul(c,1442695041)
+ n=Math.imul(n^(n>>>13),1274126177)
+ return ((n^(n>>>16))>>>0)/4294967296
+}
+function noise2(x,y){
+ const a=floor(x),b=floor(y),u=x-a,v=y-b
+ const su=u*u*(3-2*u),sv=v*v*(3-2*v)
+ return (hash(a,b)*(1-su)+hash(a+1,b)*su)*(1-sv)+(hash(a,b+1)*(1-su)+hash(a+1,b+1)*su)*sv
+}
+function hashGL(x,y){
+ const v=sin(x*12.9898+y*78.233)*43758.5453
+ return v-floor(v)
+}
+function glyphIndex(col,row){
+ const r=((row%ROWS)+ROWS)%ROWS
+ return min(GCOUNT-1,floor(hashGL(col,r)*GCOUNT))
+}
+/* Column scroll data: five-column bands alternate up and down. The same values feed WebGL and the 2D fallback. */
+const colParams=[]
+const ROW_SCALE=ROWS/150
+for(let c=0;c<COLS;c++){
+ const band=floor(c/BAND)
+ colParams.push({
+  dir:(band&1)===0?-1:1,
+  speed:(5.2+1.7*hashGL(band,4)+.55*hashGL(c,9))*ROW_SCALE,
+  phase:hashGL(c,18)*ROWS
+ })
+}
+
+/* ASCII renderer: every glyph is real text from the system monospace font. A new
+   atlas is drawn at the current cell size, so each letter and number stays crisp.
+   The 2D fallback uses the same characters and the same scale. */
+function makeGlyphAtlas(cell){
+ const c=surface(cell*GCOUNT,cell),g=c.getContext('2d')
+ g.clearRect(0,0,c.width,c.height)
+ g.fillStyle='#ffffff';g.textAlign='center';g.textBaseline='alphabetic'
+ g.font='bold '+round(cell*1.125)+'px Consolas,"Courier New",monospace'
+ const m=g.measureText('M'),cy=cell/2+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2
+ for(let i=0;i<GCOUNT;i++){
+  g.save();g.beginPath();g.rect(i*cell,0,cell,cell);g.clip()
+  g.fillText(GLYPHS[i],i*cell+cell/2,cy)
+  g.restore()
+ }
+ return c
+}
+
+/* WebGL renderer: each cell checks the art brightness and drops near-black cells.
+   Active cells draw a glyph from a vertically scrolling column. The art color stays in
+   screen space, so the eye keeps its shape and detail while the letters move up or down. */
+const VERT=`#version 300 es
+precision highp float;
+layout(location=0) in vec2 cell;
+uniform sampler2D art;
+uniform float uScroll[${COLS}];
+uniform float uGlitch;
+uniform float uGFrame;
+out vec2 vArt;
+out vec2 vLocal;
+flat out vec2 vCell;
+flat out vec3 vScroll;
+flat out float vLum;
+float hash21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+ // Each linear sample lies at the common corner of four texels.
+ // The mean of the four quadrants covers the complete 4x4 cell.
+ vec2 invSize=1.0/vec2(textureSize(art,0));
+ vec2 p=cell*4.0;
+ vec3 a=.25*(textureLod(art,(p+vec2(1,1))*invSize,0.0).rgb+
+             textureLod(art,(p+vec2(3,1))*invSize,0.0).rgb+
+             textureLod(art,(p+vec2(1,3))*invSize,0.0).rgb+
+             textureLod(art,(p+vec2(3,3))*invSize,0.0).rgb);
+ float b=max(a.r,max(a.g,a.b));
+ vec2 corner=vec2(float(gl_VertexID & 1),float((gl_VertexID>>1)&1));
+ vec2 screen=(cell+corner)/vec2(${COLS}.0,${ROWS}.0);
+ vArt=screen;
+ bool on=b>0.032;
+ if(on&&uGlitch>0.001){
+  float inX=step(${(COLS*.095).toFixed(3)},cell.x)*step(cell.x,${(COLS*.905).toFixed(3)});
+  float inY=step(${(ROWS*.080).toFixed(3)},cell.y)*step(cell.y,${(ROWS*.920).toFixed(3)});
+  if(inX*inY>0.5){
+   float g=uGlitch,f=uGFrame,band=floor(cell.y*.5);
+   float trig=step(hash21(vec2(band+1.3,f*2.71)),0.08+0.34*g);
+   float mag=(hash21(vec2(band*1.7+4.1,f*3.19+2.0))-0.5)*2.0;
+   mag*=1.0+step(hash21(vec2(band*0.7+9.2,f*1.93)),0.16*g)*1.1;
+   screen.x=clamp(screen.x+trig*mag*0.10*g,0.096,0.904);
+   float vtrig=step(hash21(vec2(band*2.3+7.0,f*4.3)),0.07*g);
+   screen.y=clamp(screen.y+vtrig*(hash21(vec2(cell.y+0.5,f*5.1))-0.5)*2.0*0.9/${ROWS}.0,0.082,0.918);
+   if(hash21(cell+vec2(f*3.7,f*1.9))<0.18*g)on=false;
+  }
+ }
+ gl_Position=on?vec4(screen.x*2.0-1.0,1.0-screen.y*2.0,0.0,1.0):vec4(2.0,2.0,2.0,1.0);
+ int ci=int(cell.x);
+ float s=uScroll[ci];
+ float k=floor(s);
+ float dir=mod(floor(cell.x/5.0),2.0)<0.5?-1.0:1.0;
+ vCell=cell;
+ if(uGlitch>0.001 && abs(vArt.x-.5)<.4 && abs(vArt.y-.5)<.41 &&
+    hash21(cell+uGFrame)<.33*uGlitch)vCell.y+=17.0+uGFrame;
+ vScroll=vec3(k,s-k,dir);
+ vLum=b;
+ vLocal=corner;
+}`
+const FRAG=`#version 300 es
+precision highp float;
+uniform sampler2D art;
+uniform sampler2D glyphs;
+in vec2 vArt;
+in vec2 vLocal;
+flat in vec2 vCell;
+flat in vec3 vScroll;
+flat in float vLum;
+out vec4 outColor;
+float hash21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void main(){
+ float t,baseRow;
+ if(vScroll.z<0.0){
+  t=vLocal.y+vScroll.y;
+  baseRow=vCell.y+vScroll.x+floor(t);
+ }else{
+  t=vLocal.y-vScroll.y;
+  baseRow=vCell.y-vScroll.x+floor(t);
+ }
+ float vg=t-floor(t);
+ float h=hash21(vec2(vCell.x,mod(baseRow,${ROWS}.0)));
+ float gi=min(${GCOUNT-1}.0,floor(h*${GCOUNT}.0));
+ float m=texture(glyphs,vec2((gi+vLocal.x)/${GCOUNT}.0,vg)).a;
+ vec3 c=texture(art,vArt).rgb;
+ // Fine luma-only local contrast adds crisp photographic bite inside each glyph.
+ vec2 tx=vec2(1.0/${ARTW}.0,1.0/${ARTH}.0);
+ vec3 nb=(texture(art,vArt+vec2(tx.x,0.0)).rgb+texture(art,vArt-vec2(tx.x,0.0)).rgb+texture(art,vArt+vec2(0.0,tx.y)).rgb+texture(art,vArt-vec2(0.0,tx.y)).rgb)*0.25;
+ float yc=dot(c,vec3(0.2126,0.7152,0.0722));
+ float yn=dot(nb,vec3(0.2126,0.7152,0.0722));
+ float amp=clamp(1.0+(yc-yn)*0.90/max(yc,0.04),0.80,1.30);
+ c=clamp(c*amp,0.0,0.985);
+ // Exposure and a smooth shoulder: bright gold, pearl and crimson keep tone
+ // and hue detail instead of clipping to flat white or flat red.
+ vec3 a=c*3.55;
+ float pxm=max(a.r,max(a.g,a.b));
+ float knee=0.56;
+ if(pxm>knee){
+  float tm=knee+(1.0-knee)*(1.0-exp(-(pxm-knee)/(1.0-knee)));
+  a*=tm/pxm;
+ }
+ // Glyph weight follows local brightness inside the eye, so bright fibers and
+ // metal lead while dark seams recede. Console border keeps full weight.
+ float fl=max(c.r,max(c.g,c.b));
+ float aw=mix(0.95,1.0,smoothstep(0.010,0.32,fl));
+ aw*=mix(0.99,1.0,smoothstep(0.04,0.24,vLum));
+ float em=smoothstep(0.15,0.19,vArt.x)*(1.0-smoothstep(0.81,0.85,vArt.x))*smoothstep(0.19,0.23,vArt.y)*(1.0-smoothstep(0.74,0.79,vArt.y));
+ // Preserve the console exposure. Inside the eye leave headroom for
+ // pearl curvature, dark crypts and fine ruby facets at glyph scale.
+ float peak=max(c.r,max(c.g,c.b));
+ float mapped=1.0-(1.0-peak)*(1.0-peak)*(1.0-.62*peak);
+ a=mix(a,c*(mapped/max(peak,.0001)),em);
+ m*=mix(1.0,aw,em);
+ outColor=vec4(a,m);
+}`
+
+let fg=document.querySelector('#socket'),renderer=null
+const fxCv=document.querySelector('#fx'),fxCtx=fxCv.getContext('2d')
+function initGPU(gl){
+ const program=gl.createProgram()
+ function shader(type,source){
+  const s=gl.createShader(type)
+  gl.shaderSource(s,source);gl.compileShader(s);gl.attachShader(program,s);gl.deleteShader(s)
+ }
+ shader(gl.VERTEX_SHADER,VERT);shader(gl.FRAGMENT_SHADER,FRAG)
+ gl.linkProgram(program)
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program))
+ gl.useProgram(program)
+ gl.disable(gl.DITHER)
+ gl.clearColor(0,0,0,0)
+ gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
+ gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false)
+ function makeTex(unit){
+  const t=gl.createTexture()
+  gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t)
+  for(const [key,val] of [[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,key,val)
+  return t
+ }
+ const artTex=makeTex(0)
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,ARTW,ARTH,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+ const glyphTex=makeTex(1)
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4))
+ gl.uniform1i(gl.getUniformLocation(program,'art'),0)
+ gl.uniform1i(gl.getUniformLocation(program,'glyphs'),1)
+ const scrollLoc=gl.getUniformLocation(program,'uScroll[0]')||gl.getUniformLocation(program,'uScroll')
+ if(!scrollLoc)throw Error('uScroll uniform not found')
+ const glitchLoc=gl.getUniformLocation(program,'uGlitch'),frameLoc=gl.getUniformLocation(program,'uGFrame')
+ const scroll=new Float32Array(COLS)
+ const cells=new Float32Array(COLS*ROWS*2)
+ let n=0
+ for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){cells[n++]=c;cells[n++]=r}
+ const buffer=gl.createBuffer()
+ gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,cells,gl.STATIC_DRAW)
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.vertexAttribDivisor(0,1)
+ let atlasCell=0
+ return {
+  setCell(cell){
+   if(cell===atlasCell)return
+   atlasCell=cell
+   const atlas=makeGlyphAtlas(cell)
+   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,glyphTex)
+   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,atlas)
+  },
+  draw(time,glitch=0,frame=0){
+   gl.viewport(0,0,fg.width,fg.height)
+   gl.clear(gl.COLOR_BUFFER_BIT)
+   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,artTex)
+   gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,artCanvas)
+   for(let c=0;c<COLS;c++){
+    const p=colParams[c]
+    scroll[c]=((time*p.speed+p.phase)%ROWS+ROWS)%ROWS
+   }
+   gl.uniform1fv(scrollLoc,scroll)
+   if(glitchLoc)gl.uniform1f(glitchLoc,glitch)
+   if(frameLoc)gl.uniform1f(frameLoc,frame)
+   gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,COLS*ROWS)
+  }
+ }
+}
+function startGPU(){
+ if(location.hash==='#canvas')return
+ const gl=fg.getContext('webgl2',{alpha:true,premultipliedAlpha:false,antialias:false,depth:false,stencil:false,powerPreference:'low-power',failIfMajorPerformanceCaveat:true})
+ if(!gl)return
+ try{renderer=initGPU(gl)}
+ catch(err){
+  const replacement=fg.cloneNode()
+  fg.replaceWith(replacement);fg=replacement;renderer=null
+  return
+ }
+ fg.addEventListener('webglcontextlost',event=>{event.preventDefault();lost=true;sync()})
+ fg.addEventListener('webglcontextrestored',()=>{
+  try{renderer=initGPU(gl)}catch(err){
+   const replacement=fg.cloneNode()
+   fg.replaceWith(replacement);fg=replacement;renderer=null
+  }
+  lost=false;builtW=builtH=0;build();sync()
+ })
+}
+startGPU()
+
+/* Art layers: drawn in 200 x 125 logical units onto ARTW x ARTH canvases (480 x 300, or 960 x 600 in 4K). */
+const scleraCv=surface(ARTW,ARTH),shadeCv=surface(ARTW,ARTH)
+const irisCv=surface(IRIS_PX,IRIS_PX),artCanvas=surface(ARTW,ARTH)
+const art=artCanvas.getContext('2d',{alpha:false})
+
+function curve(u){const a=abs(u);return a>=1?0:pow(max(0,1-pow(a,2.12)),.62)}
+function tilt(u){return 1.25*u}
+function lidMid(u,open){const c=curve(u);return EY+tilt(u)+(7.45+1.3*(1-open))*c*(1-open)}
+function lidTop(u,open){return lidMid(u,open)-HU*curve(u)*open}
+function lidBot(u,open){return lidMid(u,open)+HL*curve(u)*open}
+function eyePath(open=1){
+ const p=new Path2D(),N=96
+ for(let i=0;i<=N;i++){const u=-1+2*i/N,x=EX+u*HW,y=lidTop(u,open);i?p.lineTo(x,y):p.moveTo(x,y)}
+ for(let i=N;i>=0;i--){const u=-1+2*i/N;p.lineTo(EX+u*HW,lidBot(u,open))}
+ p.closePath();return p
+}
+function haloVal(x,y){
+ const dx=(x-HALO_X)/HALO_RX,dy=(y-HALO_Y)/HALO_RY
+ return dx*dx+dy*dy
+}
+function blob(x,y,cx,cy,rx,ry,ang,inner=.66){
+ const dx=x-cx,dy=y-cy,co=cos(ang),si=sin(ang)
+ const a=(dx*co+dy*si)/rx,b=(-dx*si+dy*co)/ry
+ return max(0,1-smooth(inner,1.03,hypot(a,b)))
+}
+
+/* Small drawing helpers shared by the terminal chrome and the art layers. */
+function line(g,x0,y0,x1,y1,color,lw){
+ g.strokeStyle=color;g.lineWidth=lw;g.lineCap='butt'
+ g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke()
+}
+/* Live terminal layer below the eye canvas: a code window that types itself. */
+const termCv=document.querySelector('#term')
+const CON_X0=16,CON_Y0=9,CON_X1=184,CON_Y1=116,CON_HEAD=18.8,CON_FOOT=110.9,GUT_X=24
+const TERM_TOP=20.7,TERM_LH=3.45,TERM_ROWS=26,TERM_X0=27.2,TERM_PX=2.3
+const TERM_FONT='bold '+TERM_PX+'px Consolas,"Courier New",monospace'
+const TERM_COL={base:'rgba(174,198,220,.9)',kw:'rgba(242,110,128,.96)',str:'rgba(234,180,114,.92)',fn:'rgba(124,206,222,.92)',com:'rgba(120,176,154,.8)',num:'rgba(236,176,124,.9)',pp:'rgba(214,158,202,.9)'}
+const TERM_KW=new Set('typedef const static struct void float int for while if else continue return vec2 vec3 vec4 in out uniform'.split(' '))
+const TERM_SCRIPT=[
+ '// crimson_iris.c - live eye render',
+ '#include <math.h>',
+ '#include <stdio.h>',
+ '#define GRID_COLS 480',
+ '#define GRID_ROWS 300',
+ '#define OLED_BLACK 0x000000',
+ '',
+ 'typedef struct { vec2 gaze; float open; float pupil; float clock; } Eye;',
+ '',
+ 'static float curve(float u) {',
+ '    float a = fabsf(u);',
+ '    if (a >= 1.0f) return 0.0f;',
+ '    return powf(fmaxf(0.0f, 1.0f - powf(a, 2.12f)), 0.62f);',
+ '}',
+ '',
+ 'static float lid_top(float u, float open) {',
+ '    return EYE_Y + 1.25f * u - HU * curve(u) * open;',
+ '}',
+ '',
+ 'static float halo(vec2 p) {',
+ '    vec2 d = (p - HALO_C) / HALO_R;',
+ '    return dot(d, d) - 1.0f; // 0 inside the dark halo',
+ '}',
+ '',
+ 'void draw_sclera(Eye *e) {',
+ '    for (int r = 0; r < GRID_ROWS; r++) {',
+ '        for (int c = 0; c < GRID_COLS; c++) {',
+ '            float d = density(c, r); // cloud mask',
+ '            float n = noise(c * 0.31f, r * 0.92f);',
+ '            float gate = smooth(0.33f, 0.62f, n);',
+ '            if (d < 0.03f) continue; // drop dark cells',
+ '            pick_glyph(c, r, d, gate);',
+ '        }',
+ '    }',
+ '}',
+ '',
+ 'void draw_iris(vec2 p, Eye *e) {',
+ '    float r = length(p - iris_center);',
+ '    float a = atan2(p.y, p.x);',
+ '    float petal = 0.5f + 0.5f * sin(a * 26.0f);',
+ '    vec3 red = mix(vec3(0.42f, 0.05f, 0.08f), vec3(0.93f, 0.22f, 0.27f), petal);',
+ '    if (r < e->pupil) color = vec3(0.004f);',
+ '    else color = red * rim(r, a); // dark limbal ring',
+ '}',
+ '',
+ 'void update_eye(Eye *e, vec2 target, float dt) {',
+ '    float k = 1.0f - expf(-dt / 78.0f);',
+ '    e->gaze += (target * 24.5f - e->gaze) * k;',
+ '    e->open = blink_curve(e->clock); // 0.24 s blink',
+ '    e->pupil += (17.2f - 4.0f * e->focus - e->pupil) * k;',
+ '}',
+ '',
+ 'void write_terminal(void) {',
+ '    while (awake) {',
+ '        type_next_glyph(); // A-Z and 0-9',
+ '        scroll_if_ready(); // keep the code moving',
+ '        blink_cursor(state.clock);',
+ '    }',
+ '}',
+ '',
+ '// keep the background alive while the eye sleeps',
+ '// 4K grid: 480 x 300 cells, scroll up and down',
+ '// scroll speed follows the band, never the eye',
+ '// type one line, commit, scroll, repeat ...',
+ '// OLED black stays pure. Write the next line now.',
+]
+let termCtx=null,termScale=1,termAdv=1.3,termCols=118
+const termLines=[]
+let termCur='',termTarget='',termNextNo=1,termScriptIdx=0,termAcc=0,termWait=.04,termCursorOn=true,termCursorAcc=0
+function termRuns(text){
+ const out=[]
+ if(!text)return out
+ if(/^\s*#/.test(text)){out.push({s:0,e:text.length,c:TERM_COL.pp});return out}
+ const push=(s,e,c)=>{if(e>s)out.push({s,e,c})}
+ let i=0,plain=0
+ while(i<text.length){
+  const rest=text.slice(i)
+  if(rest.startsWith('//')){push(plain,i,TERM_COL.base);push(i,text.length,TERM_COL.com);return out}
+  let m
+  if((m=/^"(?:[^"\\]|\\.)*"?/.exec(rest))){
+   push(plain,i,TERM_COL.base);push(i,i+m[0].length,TERM_COL.str);i+=m[0].length;plain=i;continue
+  }
+  if((m=/^\d+(?:\.\d+)?(?:f|u)?/.exec(rest))){
+   push(plain,i,TERM_COL.base);push(i,i+m[0].length,TERM_COL.num);i+=m[0].length;plain=i;continue
+  }
+  if((m=/^[A-Za-z_][A-Za-z0-9_]*/.exec(rest))){
+   const w=m[0],end=i+w.length
+   const c=TERM_KW.has(w)?TERM_COL.kw:(text[end]==='('?TERM_COL.fn:null)
+   if(c){push(plain,i,TERM_COL.base);push(i,end,c);i=end;plain=end;continue}
+   i=end;continue
+  }
+  i++
+ }
+ push(plain,text.length,TERM_COL.base)
+ return out
+}
+function termLayout(){
+ if(!termCtx)termCtx=termCv.getContext('2d')
+ termScale=termCv.width/LW
+ termCtx.font='bold 100px Consolas,"Courier New",monospace'
+ termAdv=termCtx.measureText('MMMMMMMMMM').width/10*TERM_PX/100
+ termCols=max(40,floor((CON_X1-3-TERM_X0)/termAdv))
+}
+function termDrawChrome(g){
+ const edge='rgba(118,148,178,0.58)',hair='rgba(104,132,158,0.42)'
+ g.save()
+ g.strokeStyle=edge;g.lineWidth=.55;g.strokeRect(CON_X0+.3,CON_Y0+.3,CON_X1-CON_X0-.6,CON_Y1-CON_Y0-.6)
+ line(g,CON_X0,CON_HEAD,CON_X1,CON_HEAD,hair,.5)
+ line(g,CON_X0,CON_FOOT,CON_X1,CON_FOOT,hair,.5)
+ line(g,GUT_X,CON_HEAD,GUT_X,CON_FOOT,hair,.45)
+ // Calm header: three window dots and one active tab.
+ for(const [col,x] of [['rgba(226,104,118,0.86)',21.4],['rgba(210,166,102,0.78)',24.6],['rgba(112,184,178,0.76)',27.8]]){
+  g.fillStyle=col;g.beginPath();g.arc(x,13.9,.9,0,TAU);g.fill()
+ }
+ g.fillStyle='rgba(112,144,176,0.12)';g.fillRect(33.4,11,40.5,6.2)
+ g.strokeStyle='rgba(122,152,182,0.46)';g.lineWidth=.5;g.strokeRect(33.4,11,40.5,6.2)
+ g.fillStyle='rgba(232,88,106,0.9)';g.fillRect(33.4,16.7,40.5,.55)
+ g.textBaseline='alphabetic';g.font='bold 1.5px Consolas,"Courier New",monospace';g.textAlign='left'
+ g.fillStyle='rgba(234,204,208,0.92)';g.fillText('crimson_iris.c',36.4,15.2)
+ g.textAlign='right';g.fillStyle='rgba(150,176,200,0.5)';g.fillText(HI_RES?'ASCII 4K':'ASCII',181,15.2)
+ // Slim footer inside the frame.
+ g.textAlign='left';g.font='600 1.34px Consolas,"Courier New",monospace'
+ g.fillStyle='rgba(226,104,120,0.82)';g.fillRect(20.2,112.7,.9,1.9)
+ g.fillStyle='rgba(158,184,208,0.66)';g.fillText('crimson_iris.c',22.6,114.25)
+ g.textAlign='right';g.fillStyle='rgba(136,162,186,0.56)';g.fillText('UTF-8   LF   spaces: 4',181,114.25)
+ g.textAlign='left';g.restore()
+}
+function termDrawHalo(g){
+ g.save();g.translate(HALO_X,HALO_Y);g.scale(1,HALO_RY/HALO_RX)
+ const eg=g.createRadialGradient(0,0,0,0,0,HALO_RX)
+ eg.addColorStop(0,'rgba(0,0,0,1)');eg.addColorStop(.95,'rgba(0,0,0,1)');eg.addColorStop(.985,'rgba(0,0,0,.86)');eg.addColorStop(1,'rgba(0,0,0,0)')
+ g.fillStyle=eg;g.beginPath();g.arc(0,0,HALO_RX,0,TAU);g.fill();g.restore()
+}
+function termDrawLineRuns(g,row,text,skipHalo=false){
+ if(!text)return
+ const y0=TERM_TOP+row*TERM_LH,y=y0+2.62
+ g.font=TERM_FONT;g.textAlign='left';g.textBaseline='alphabetic'
+ const runs=termRuns(text)
+ if(!skipHalo){
+  for(const r of runs){g.fillStyle=r.c;g.fillText(text.slice(r.s,r.e),TERM_X0+r.s*termAdv,y)}
+  return
+ }
+ for(const r of runs){
+  g.fillStyle=r.c
+  for(let i=r.s;i<r.e;i++){
+   const ch=text[i];if(ch===' ')continue
+   const x=TERM_X0+i*termAdv
+   if(haloVal(x+termAdv*.5,y0+1.7)<1.03)continue
+   g.fillText(ch,x,y)
+  }
+ }
+}
+function termDrawGutter(g){
+ g.font='600 1.56px Consolas,"Courier New",monospace';g.textAlign='right';g.textBaseline='alphabetic'
+ for(let i=0;i<termLines.length;i++){
+  g.fillStyle='rgba(110,140,164,0.62)';g.fillText(String(termLines[i].no).padStart(3,'0'),22.2,TERM_TOP+i*TERM_LH+2.5)
+ }
+ const curRow=termLines.length
+ if(curRow<TERM_ROWS){g.fillStyle='rgba(226,132,142,0.88)';g.fillText(String(termNextNo).padStart(3,'0'),22.2,TERM_TOP+curRow*TERM_LH+2.5)}
+ g.textAlign='left'
+}
+function termDrawCursor(g,row,col){
+ if(!termCursorOn||row>=TERM_ROWS||col>=termCols)return
+ const x=TERM_X0+col*termAdv,y0=TERM_TOP+row*TERM_LH
+ if(haloVal(x+termAdv*.5,y0+1.7)<1.03)return
+ g.fillStyle='rgba(240,108,124,.94)'
+ g.fillRect(x+.1,y0+.56,max(.46,termAdv*.62),2.12)
+}
+function termDrawScene(){
+ const g=termCtx;if(!g||!termCv.width||!termCv.height)return
+ g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.globalCompositeOperation='source-over'
+ g.clearRect(0,0,termCv.width,termCv.height)
+ g.setTransform(termScale,0,0,termScale,0,0)
+ g.fillStyle='#000';g.fillRect(CON_X0,CON_Y0,CON_X1-CON_X0,CON_Y1-CON_Y0)
+ termDrawChrome(g)
+ g.save();g.beginPath();g.rect(GUT_X+.5,CON_HEAD+.1,CON_X1-2.6-(GUT_X+.5),CON_FOOT-CON_HEAD-.3);g.clip()
+ for(let i=0;i<termLines.length;i++)termDrawLineRuns(g,i,termLines[i].text)
+ const curRow=termLines.length
+ if(curRow<TERM_ROWS){termDrawLineRuns(g,curRow,termCur);termDrawCursor(g,curRow,termCur.length)}
+ g.restore();termDrawGutter(g);termDrawHalo(g)
+}
+function termRedrawCurrentRow(){
+ const g=termCtx;if(!g)return
+ const row=termLines.length;if(row>=TERM_ROWS)return
+ g.setTransform(termScale,0,0,termScale,0,0)
+ const y0=TERM_TOP+row*TERM_LH
+ g.fillStyle='#000';g.fillRect(TERM_X0-0.7,y0+.05,CON_X1-2.2-(TERM_X0-0.7),TERM_LH-.05)
+ termDrawLineRuns(g,row,termCur,true)
+ termDrawCursor(g,row,termCur.length)
+}
+function termResize(w,h){
+ if(termCv.width!==w||termCv.height!==h){termCv.width=w;termCv.height=h}
+ if(!w||!h)return
+ termLayout();termDrawScene()
+}
+function termNextLine(){
+ const s=TERM_SCRIPT[termScriptIdx%TERM_SCRIPT.length];termScriptIdx++
+ return s.length>termCols-1?s.slice(0,termCols-1):s
+}
+function initTerminal(){
+ termLines.length=0;termCur='';termScriptIdx=0;termNextNo=1
+ termAcc=0;termWait=.05;termCursorOn=true;termCursorAcc=0
+ for(let i=0;i<TERM_ROWS-1;i++)termLines.push({no:termNextNo++,text:termNextLine()})
+ termTarget=termNextLine()
+}
+function updateTerminal(dt){
+ termCursorAcc+=dt
+ if(termCursorAcc>=.55){termCursorAcc%=.55;termCursorOn=!termCursorOn;termRedrawCurrentRow()}
+ termAcc+=dt
+ let typed=false
+ while(termAcc>=termWait){
+  termAcc-=termWait
+  if(termCur.length<termTarget.length){
+   termCur+=termTarget[termCur.length]
+   termWait=termCur.endsWith(' ')||termCur.endsWith(',')||termCur.endsWith(';')?(.034+Math.random()*.03):(.022+Math.random()*.024)
+   typed=true
+  }else{
+   termLines.push({no:termNextNo++,text:termCur})
+   if(termLines.length>TERM_ROWS-1)termLines.shift()
+   termCur='';termTarget=termNextLine();termWait=.16+Math.random()*.16
+   termDrawScene();typed=false;break
+  }
+ }
+ if(typed)termRedrawCurrentRow()
+}
+/* Live border bus: a dense terminal-style data network. A crisp double rail with
+   ruler ticks, junction boxes and corner fiducials frames the screen. Two lanes
+   of square, diamond and crosshair nodes drift around the frame and rewire with
+   sharp straight and right-angle connectors. Data packets, scan cursors and
+   prompt chevrons give the border a live terminal feel. The static bus bakes
+   once; every mark and moving part stays inside the outer rail, in the band
+   outside the console frame. */
+const NET_X0=3.6,NET_X1=196.4,NET_Y0=3.0,NET_Y1=121.9,NET_R=6.2
+function netPerim(x0,y0,x1,y1,ch){
+ return [[x0+ch,y0],[x1-ch,y0],[x1,y0+ch],[x1,y1-ch],[x1-ch,y1],[x0+ch,y1],[x0,y1-ch],[x0,y0+ch]]
+}
+function netPathInfo(pts){
+ const segs=[];let P=0
+ for(let i=0;i<pts.length;i++){
+  const a=pts[i],b=pts[(i+1)%pts.length],dx=b[0]-a[0],dy=b[1]-a[1],len=hypot(dx,dy),ux=dx/len,uy=dy/len
+  segs.push({x:a[0],y:a[1],ux,uy,nx:uy,ny:-ux,len,s0:P});P+=len
+ }
+ return {pts,segs,P}
+}
+function netOn(info,u,v=0){
+ u=((u%info.P)+info.P)%info.P
+ let s=info.segs[0]
+ for(let i=0;i<info.segs.length;i++){s=info.segs[i];if(u<=s.s0+s.len)break}
+ const t=u-s.s0
+ return [s.x+s.ux*t+s.nx*v,s.y+s.uy*t+s.ny*v]
+}
+function netPoly(pts){
+ const p=new Path2D();p.moveTo(pts[0][0],pts[0][1])
+ for(let i=1;i<pts.length;i++)p.lineTo(pts[i][0],pts[i][1])
+ p.closePath();return p
+}
+const NET_RA=netPathInfo(netPerim(NET_X0,NET_Y0,NET_X1,NET_Y1,NET_R))
+const NET_RB=netPathInfo(netPerim(5.4,4.35,194.6,120.55,5.2))
+const NET_LO=netPathInfo(netPerim(8.4,6.05,191.6,118.95,4.6))
+const NET_LI=netPathInfo(netPerim(11.6,7.32,188.4,117.68,4.0))
+const NET_PA=netPoly(NET_RA.pts),NET_PB=netPoly(NET_RB.pts),NET_COUNT=96,NET_LINK=13.2
+function netAt(u,v,lane){return netOn(lane?NET_LI:NET_LO,u,v||0)}
+const netNodes=[]
+for(let l=0;l<2;l++){
+ const info=l?NET_LI:NET_LO,n=l?42:54,sp=info.P/n
+ for(let i=0;i<n;i++){
+  const id=netNodes.length,h=y=>hash(id,y)
+  netNodes.push({
+   lane:l,
+   u0:(i+.5)*sp+(h(71)-.5)*sp*.5,
+   speed:(h(72)<.5?-1:1)*(.8+2.5*h(73)),
+   amp:.05+.08*h(74),w:.5+.6*h(75),ph:TAU*h(76),
+   r:l?.68+.18*h(77):.78+.2*h(77),
+   kind:floor(h(78)*4),pu:.8+.9*h(79),p2:TAU*h(80)
+  })
+ }
+}
+function netClear(a,b){
+ for(let k=0;k<=16;k++){
+  const t=k/16,x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t
+  if(x>15.2&&x<184.8&&y>8.5&&y<116.5)return false
+ }
+ return true
+}
+/* Static bus layer: rails, ticks, junction boxes, corner fiducials and chevrons.
+   It bakes once into an art-size canvas, so per-frame drawing stays a single blit. */
+const netBusCv=(()=>{
+ const cv=surface(ARTW,ARTH),g=cv.getContext('2d')
+ g.setTransform(AS,0,0,AS,0,0);g.lineCap='butt';g.lineJoin='miter'
+ const ra=netPoly(NET_RA.pts),rb=netPoly(NET_RB.pts)
+ g.strokeStyle='rgba(84,8,20,.32)';g.lineWidth=1.5;g.stroke(ra)
+ g.strokeStyle='rgba(218,26,48,.78)';g.lineWidth=.72;g.stroke(ra)
+ g.strokeStyle='rgba(64,6,16,.28)';g.lineWidth=.9;g.stroke(rb)
+ g.strokeStyle='rgba(176,18,40,.52)';g.lineWidth=.52;g.stroke(rb)
+ // Every ruler mark, junction box, fiducial and chevron stays inside the outer rail.
+ g.save();g.clip(ra)
+ // Inward ruler ticks on the inner rail.
+ g.strokeStyle='rgba(214,30,50,.42)';g.lineWidth=.6;g.beginPath()
+ for(let x=14;x<=186;x+=7.0){g.moveTo(x,4.35);g.lineTo(x,5.25);g.moveTo(x,120.55);g.lineTo(x,119.65)}
+ for(let y=13;y<=112;y+=7.0){g.moveTo(5.4,y);g.lineTo(6.3,y);g.moveTo(194.6,y);g.lineTo(193.7,y)}
+ g.stroke()
+ // Junction boxes on the inner rail.
+ const box=(x,y,s)=>{
+  g.strokeStyle='rgba(255,76,90,.62)';g.lineWidth=.64;g.strokeRect(x-s/2,y-s/2,s,s)
+  g.fillStyle='rgba(255,190,174,.78)';g.fillRect(x-.32,y-.32,.64,.64)
+ }
+ for(const x of [36,76,116,156]){box(x,4.35,1.6);box(x,120.55,1.6)}
+ for(const y of [30,54,78,102]){box(5.4,y,1.6);box(194.6,y,1.6)}
+ // Corner fiducials sit just inside the rail chamfers.
+ for(const [fx,fy] of [[8.4,7.7],[191.6,7.7],[191.6,117.2],[8.4,117.2]]){
+  g.strokeStyle='rgba(255,184,170,.92)';g.lineWidth=.74;g.strokeRect(fx-1.0,fy-1.0,2.0,2.0)
+  g.strokeStyle='rgba(255,72,86,.9)';g.lineWidth=.74;g.beginPath()
+  g.moveTo(fx-1.45,fy);g.lineTo(fx+1.45,fy);g.moveTo(fx,fy-1.45);g.lineTo(fx,fy+1.45);g.stroke()
+  g.fillStyle='rgba(255,232,224,.96)';g.fillRect(fx-.29,fy-.29,.58,.58)
+ }
+ // Terminal prompt chevrons in the side bands, pointing toward the console.
+ for(const side of [-1,1]){
+  for(const y of [20,36,52,68,84,100]){
+   const p=new Path2D(),bx=side<0?13.25:186.75,tx=side<0?14.75:185.25
+   p.moveTo(bx,y-1.0);p.lineTo(tx,y);p.lineTo(bx,y+1.0)
+   g.strokeStyle='rgba(96,8,20,.38)';g.lineWidth=1.5;g.stroke(p)
+   g.strokeStyle='rgba(255,146,136,.74)';g.lineWidth=.8;g.stroke(p)
+     }
+ }
+ g.restore()
+ return cv
+})()
+function netSide(p){
+ if(p[0]>185.4)return 3
+ if(p[0]<14.6)return 2
+ return p[1]<10.5?0:1
+}
+const netScratch={points:[],candidates:[],pool:[],degree:new Uint8Array(NET_COUNT),links:[]}
+function drawNetwork(c,clock){
+ c.save()
+ c.setTransform(1,0,0,1,0,0)
+ c.drawImage(netBusCv,0,0)
+ c.setTransform(AS,0,0,AS,0,0)
+ c.lineCap='butt';c.lineJoin='miter'
+ // Flowing dashes along the inner rail, like a live data bus.
+ c.save()
+ c.strokeStyle='rgba(255,102,110,.8)';c.lineWidth=.68
+ c.setLineDash([2.6,7.6]);c.lineDashOffset=-clock*14
+ c.stroke(NET_PB)
+ c.restore()
+ // A slower counter-flow tick stream on the outer rail.
+ c.save()
+ c.strokeStyle='rgba(255,122,122,.72)';c.lineWidth=.6
+ c.setLineDash([4.2,11]);c.lineDashOffset=clock*7
+ c.stroke(NET_PA)
+ c.restore()
+ // Links, nodes, packets and cursors are clipped to the inside of the outer rail.
+ c.save();c.clip(NET_PA)
+ // Drifting nodes on the two lanes.
+ const n=NET_COUNT,pts=netScratch.points;pts.length=0
+ for(let i=0;i<n;i++){
+  const nd=netNodes[i]
+  pts.push(netOn(nd.lane?NET_LI:NET_LO,nd.u0+clock*nd.speed,nd.amp*(.5+.5*sin(clock*nd.w+nd.ph))))
+ }
+ // Short links win; cross-lane pairs get a small bonus so both lanes knit together.
+ const cand=netScratch.candidates;cand.length=0
+ for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+  const dx=pts[j][0]-pts[i][0],dy=pts[j][1]-pts[i][1]
+  if(abs(dx)>=NET_LINK||abs(dy)>=NET_LINK)continue
+  const d=sqrt(dx*dx+dy*dy)
+  if(d<NET_LINK){
+   const n=cand.length,q=netScratch.pool[n]||(netScratch.pool[n]={})
+   q.i=i;q.j=j;q.k=hash(i,j,91);q.w=d*(netNodes[i].lane===netNodes[j].lane?1.03:.9)
+   cand.push(q)
+  }
+ }
+ cand.sort((a,b)=>a.w-b.w)
+ const deg=netScratch.degree.fill(0),links=netScratch.links;links.length=0
+ for(const q of cand){
+  if(deg[q.i]>=3||deg[q.j]>=3)continue
+  const a=pts[q.i],b=pts[q.j],sa=netSide(a),sb=netSide(b),hA=sa<2,hB=sb<2
+  // Every link is strictly horizontal/vertical: straight along a lane, or one
+  // right-angle bend at the lane crossing. No diagonal mesh.
+  let route
+  if(hA&&hB)route=Math.abs(a[1]-b[1])<.7?[a,b]:[a,[b[0],a[1]],b]
+  else if(!hA&&!hB)route=Math.abs(a[0]-b[0])<.7?[a,b]:[a,[a[0],b[1]],b]
+  else{
+   const vh=hA?b:a
+   route=[a,[vh[0],hA?a[1]:b[1]],b]
+  }
+  let ok=true
+  for(const p of route){
+   if(p[0]<NET_X0+1.2||p[0]>NET_X1-1.2||p[1]<NET_Y0+1.2||p[1]>NET_Y1-1.2){ok=false;break}
+   if(p[0]>15.4&&p[0]<184.6&&p[1]>8.6&&p[1]<116.4){ok=false;break}
+  }
+  for(let s=0;s<route.length-1&&ok;s++)if(!netClear(route[s],route[s+1]))ok=false
+  if(!ok)continue
+  deg[q.i]++;deg[q.j]++;links.push({route,k:q.k})
+ }
+ // Batch all links into a few sharp strokes: dark underlay, bright core, hot links.
+ const under=new Path2D(),core=new Path2D(),hot=new Path2D(),bends=new Path2D(),segs=[]
+ for(const q of links){
+  const rt=q.route,hotL=q.k>.74,sl=[]
+  let plen=0
+  for(let s=0;s<rt.length-1;s++){
+   const a=rt[s],b=rt[s+1],d=hypot(b[0]-a[0],b[1]-a[1])
+   sl.push({a,b,d,s0:plen});plen+=d
+   const P=hotL?hot:core
+   P.moveTo(a[0],a[1]);P.lineTo(b[0],b[1])
+   under.moveTo(a[0],a[1]);under.lineTo(b[0],b[1])
+  }
+  if(rt.length>2&&q.k>.55)bends.rect(rt[1][0]-.48,rt[1][1]-.48,.96,.96)
+  segs.push({k:q.k,sl,len:plen})
+ }
+ c.strokeStyle='rgba(104,8,20,.36)';c.lineWidth=1.45;c.stroke(under)
+ c.strokeStyle='rgba(255,48,70,.86)';c.lineWidth=.78;c.stroke(core)
+ c.strokeStyle='rgba(255,150,140,.96)';c.lineWidth=.9;c.stroke(hot)
+ c.fillStyle='rgba(255,198,184,.9)';c.fill(bends)
+ // Rectangular data packets and scan cursors along the links.
+ const pk=new Path2D(),pkHot=new Path2D()
+ for(const l of segs){
+  if(l.k<=.3)continue
+  const t=(clock*(.21+.34*l.k)+l.k*9.7)%1,d=t*l.len
+  let s=0;while(s<l.sl.length-1&&d>l.sl[s].s0+l.sl[s].d)s++
+  const sg=l.sl[s],f=clamp((d-sg.s0)/sg.d)
+  const x=sg.a[0]+(sg.b[0]-sg.a[0])*f,y=sg.a[1]+(sg.b[1]-sg.a[1])*f
+  const long=l.k>.88,w=long?2.4:1.15,hh=1.0
+  ;(long?pkHot:pk).rect(x-w/2,y-hh/2,w,hh)
+ }
+ c.fillStyle='rgba(255,184,168,.95)';c.fill(pk)
+ c.fillStyle='rgba(255,238,230,.98)';c.fill(pkHot)
+ // Square, diamond, hollow and crosshair nodes, batched by layer.
+ const nb=new Path2D(),ns=new Path2D(),nh=new Path2D(),nz=new Path2D()
+ for(let i=0;i<n;i++){
+  const nd=netNodes[i],p=pts[i],s=nd.r*(.93+.07*sin(clock*nd.pu+nd.p2)),b=s+.34
+  nb.rect(p[0]-b,p[1]-b,b*2,b*2)
+  if(nd.kind===0){
+   ns.rect(p[0]-s,p[1]-s,s*2,s*2)
+   nz.rect(p[0]-s*.36,p[1]-s*.36,s*.72,s*.72)
+  }else if(nd.kind===1){
+   nh.rect(p[0]-s,p[1]-s,s*2,s*2)
+   nz.rect(p[0]-s*.28,p[1]-s*.28,s*.56,s*.56)
+  }else if(nd.kind===2){
+   const d=s*1.2
+   ns.moveTo(p[0],p[1]-d);ns.lineTo(p[0]+d,p[1]);ns.lineTo(p[0],p[1]+d);ns.lineTo(p[0]-d,p[1]);ns.closePath()
+   nz.rect(p[0]-s*.3,p[1]-s*.3,s*.6,s*.6)
+  }else{
+   const a=s*1.1,t=s*.42
+   ns.rect(p[0]-a,p[1]-t,a*2,t*2);ns.rect(p[0]-t,p[1]-a,t*2,a*2)
+   nz.rect(p[0]-t*.7,p[1]-t*.7,t*1.4,t*1.4)
+  }
+ }
+ c.fillStyle='rgba(96,8,20,.42)';c.fill(nb)
+ c.fillStyle='rgba(255,52,74,.99)';c.fill(ns)
+ c.strokeStyle='rgba(255,92,102,.98)';c.lineWidth=.8;c.stroke(nh)
+ c.fillStyle='rgba(255,222,210,.98)';c.fill(nz)
+ // Blinking terminal cursor blocks parked on the inner rail, inside the frame.
+ const curB=new Path2D(),curH=new Path2D()
+ const spots=[[28,4.35,0],[104,4.35,0],[172,4.35,0],[58,120.55,0],[128,120.55,0],[174,120.55,0],[5.4,42,1],[5.4,88,1],[194.6,44,1],[194.6,92,1]]
+ for(let i=0;i<spots.length;i++){
+  if(((clock*1.6+i*.37)%1)>.52)continue
+  const sp=spots[i],vert=sp[2],w=vert?1.1:1.55,hh=vert?1.55:1.05
+  curB.rect(sp[0]-w/2-.5,sp[1]-hh/2-.5,w+1.0,hh+1.0)
+  curH.rect(sp[0]-w/2,sp[1]-hh/2,w,hh)
+ }
+ c.fillStyle='rgba(94,6,18,.95)';c.fill(curB)
+ c.fillStyle='rgba(255,230,220,.99)';c.fill(curH)
+ c.restore()
+ c.restore()
+}
+
+function dot(g,x,y,r,fill,stroke,lw){
+ g.beginPath();g.arc(x,y,r,0,TAU)
+ if(fill){g.fillStyle=fill;g.fill()}
+ if(stroke){g.strokeStyle=stroke;g.lineWidth=lw;g.stroke()}
+}
+function drawVein(g,x,y,ang,len,w,depth){
+ if(w<.3||len<2.2)return
+ const bend=(rnd()-.5)*.36
+ const ex=x+cos(ang+bend)*len,ey=y+sin(ang+bend)*len
+ const nx=-sin(ang),ny=cos(ang),off=(rnd()-.5)*len*.28
+ const mx=x*.45+ex*.55+nx*off,my=y*.45+ey*.55+ny*off
+ // Organic vessel: soft tissue halo, dark wall, tapered body that warms to
+ // the tip, and a thin rounded center ridge. The gentle wave keeps each
+ // branch curved like a living capillary, not a ruled line.
+ const steps=max(3,min(12,round(len/2.6)))
+ const hue=rnd(),root=hue<.3?[168,26,46]:hue<.65?[184,32,52]:[202,42,62],tip=[216,76,80]
+ const edgeA=.44+.2*rnd(),wavePh=rnd()*TAU,waveAmp=.022+.022*rnd()
+ let px=x,py=y
+ g.lineCap='round';g.lineJoin='round'
+ for(let i=1;i<=steps;i++){
+  const t=i/steps,u=1-t
+  let qx=u*u*x+2*u*t*mx+t*t*ex,qy=u*u*y+2*u*t*my+t*t*ey
+  if(i<steps){const wob=sin(t*PI)*sin(t*PI*1.9+wavePh)*len*waveAmp;qx+=nx*wob;qy+=ny*wob}
+  const tw=w*(1-.62*t)*(.95+.13*sin(wavePh+t*5)),ct=clamp((t-.06)/.94)
+  const cr=round(root[0]+(tip[0]-root[0])*ct),cg=round(root[1]+(tip[1]-root[1])*ct),cb=round(root[2]+(tip[2]-root[2])*ct)
+  g.strokeStyle='rgba(128,22,36,'+(.055+.035*t).toFixed(3)+')';g.lineWidth=max(.55,tw*2.65)
+  g.beginPath();g.moveTo(px,py);g.lineTo(qx,qy);g.stroke()
+  g.strokeStyle='rgba(52,8,18,'+(edgeA*.92).toFixed(3)+')';g.lineWidth=max(.27,tw*1.47)
+  g.beginPath();g.moveTo(px,py);g.lineTo(qx,qy);g.stroke()
+  g.strokeStyle='rgba('+cr+','+cg+','+cb+',.95)';g.lineWidth=max(.21,tw*1.02)
+  g.beginPath();g.moveTo(px,py);g.lineTo(qx,qy);g.stroke()
+  g.strokeStyle='rgba(248,168,152,'+(.18+.10*t).toFixed(3)+')';g.lineWidth=max(.16,tw*.22)
+  g.beginPath();g.moveTo(px,py);g.lineTo(qx,qy);g.stroke()
+  px=qx;py=qy
+ }
+ // Tiny capillary hairs lift the vessel off the tissue. Deeper branches get
+ // a single hair so the fine mesh stays organic at every scale.
+ if(depth<=2&&len>4.5){
+  const hairs=depth<=1?1+floor(rnd()*2):1
+  for(let i=0;i<hairs;i++){
+   const t=.22+.56*rnd(),u=1-t
+   const qx=u*u*x+2*u*t*mx+t*t*ex,qy=u*u*y+2*u*t*my+t*t*ey
+   const ha=ang+bend+(rnd()<.5?-1:1)*(.58+.5*rnd()),hl=len*(.16+.14*rnd())
+   const cx=qx+cos(ha)*hl*.5,cy=qy+sin(ha)*hl*.5-nx*hl*.08,ex2=qx+cos(ha)*hl,ey2=qy+sin(ha)*hl
+   g.strokeStyle='rgba(98,14,28,.18)';g.lineWidth=max(.38,w*.5)
+   g.beginPath();g.moveTo(qx,qy);g.quadraticCurveTo(cx,cy,ex2,ey2);g.stroke()
+   g.strokeStyle='rgba(190,40,58,'+(.26+.16*rnd()).toFixed(3)+')';g.lineWidth=max(.2,w*.30)
+   g.beginPath();g.moveTo(qx,qy);g.quadraticCurveTo(cx,cy,ex2,ey2);g.stroke()
+  }
+ }
+ if(depth>0){
+  const parts=rnd()<.4?3:2
+  for(let i=0;i<parts;i++){
+   const spread=(i===0?-1:i===1?1:0)*(.26+.34*rnd())
+   drawVein(g,ex,ey,ang+bend+spread+(rnd()-.5)*.24,len*(.54+.2*rnd()),max(.31,w*(.58+.13*abs(sin(spread*4)))),depth-1)
+  }
+ }
+ if(depth>1&&rnd()<.55)drawVein(g,x*.25+mx*.5+ex*.25+nx*sin(.95*PI+wavePh)*len*waveAmp,y*.25+my*.5+ey*.25+ny*sin(.95*PI+wavePh)*len*waveAmp,ang+bend+(rnd()<.5?-1:1)*(.6+.36*rnd()),len*.36,max(.3,w*.48),depth-2)
+}
+/* Die field: a curved microchip layout etched into the clean tissue. Traces
+   route in lid-to-brow bands so every bus bows with the eyeball, then mirror
+   left and right. Crisp 45-degree jogs, via pads, bond rows, via rows,
+   contact fingers and tiny SMD parts add the die detail. All strokes batch
+   into a few Path2D layers, so the bake stays fast. */
+function diePt(u,f){
+ const c=curve(u),m=lidMid(u,1)
+ return [EX+u*HW,m+(f<0?HU:HL)*c*f]
+}
+function dieRoute(side,way,step){
+ step=step||.04
+ const pts=[]
+ for(let i=0;i<way.length-1;i++){
+  const a=way[i],b=way[i+1],du=b[0]-a[0],df=b[1]-a[1]
+  const n=max(1,ceil(max(abs(du),abs(df)*.34)/step))
+  for(let k=i>0?1:0;k<=n;k++){
+   const t=k/n;pts.push(diePt(side*(a[0]+du*t),a[1]+df*t))
+  }
+ }
+ return pts
+}
+function dieDisc(P,x,y,r){P.moveTo(x+r,y);P.arc(x,y,r,0,TAU);P.closePath()}
+const SCL_RING=44.0
+function ringCross(pts,R){
+ for(let i=1;i<pts.length;i++){
+  const a=pts[i-1],b=pts[i],da=hypot(a[0]-EX,a[1]-EY),db=hypot(b[0]-EX,b[1]-EY)
+  if(da<R&&db>=R){const t=(R-da)/max(1e-6,db-da);return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]}
+ }
+ return null
+}
+/* Limbal ring: a clean circular bus at the iris rim with muted silkscreen ticks
+   on the two visible side arcs. Junction vias are added by drawDie where the
+   lanes cross this ring. */
+function drawRing(g){
+ g.save();g.lineCap='butt';g.lineJoin='round'
+ // Soft seat shadow, dark trench, deep crimson base and a lit raised ridge.
+ g.save();g.translate(.4,.55);g.strokeStyle='rgba(28,14,12,.12)';g.lineWidth=3.0;g.beginPath();g.arc(EX,EY,SCL_RING,0,TAU);g.stroke();g.restore()
+ g.save();g.translate(.18,.25);g.strokeStyle='rgba(24,12,12,.12)';g.lineWidth=2.25;g.beginPath();g.arc(EX,EY,SCL_RING,0,TAU);g.stroke();g.restore()
+ g.strokeStyle='rgba(42,14,16,.78)';g.lineWidth=1.72;g.beginPath();g.arc(EX,EY,SCL_RING,0,TAU);g.stroke()
+ g.strokeStyle='rgba(168,18,38,.98)';g.lineWidth=1.36;g.beginPath();g.arc(EX,EY,SCL_RING,0,TAU);g.stroke()
+ g.save();g.translate(-.07,-.1);g.strokeStyle='rgba(240,38,60,.98)';g.lineWidth=.98;g.beginPath();g.arc(EX,EY,SCL_RING,0,TAU);g.stroke();g.restore()
+ g.save();g.translate(-.16,-.22);g.strokeStyle='rgba(246,204,182,.8)';g.lineWidth=.32;g.beginPath();g.arc(EX,EY,SCL_RING,0,TAU);g.stroke();g.restore()
+ g.strokeStyle='rgba(82,10,24,.6)';g.lineWidth=.36;g.beginPath();g.arc(EX,EY,SCL_RING-.82,0,TAU);g.stroke()
+ g.strokeStyle='rgba(255,154,134,.44)';g.lineWidth=.3;g.beginPath();g.arc(EX,EY,SCL_RING+.74,0,TAU);g.stroke()
+ g.strokeStyle='rgba(132,106,94,.7)';g.lineWidth=.38;g.beginPath()
+ for(const [a0,a1] of [[147,213],[-33,33]]){
+  for(let a=a0;a<=a1+1e-6;a+=3.0){
+   const ar=a*PI/180,co=cos(ar),si=sin(ar),r1=SCL_RING+1.3+((round(a-a0)/3)%3===0?.5:0)
+   g.moveTo(EX+co*(SCL_RING+1.0),EY+si*(SCL_RING+1.0));g.lineTo(EX+co*r1,EY+si*r1)
+  }
+ }
+ g.stroke();g.restore()
+}
+function drawDie(g){
+ g.save()
+ g.lineCap='butt';g.lineJoin='round'
+ const style=[
+  {w:.9,shadow:'rgba(24,12,10,.10)',trench:'rgba(54,28,22,.58)',base:'rgba(184,24,44,.98)',core:'rgba(244,44,64,.98)',hot:'rgba(250,168,136,.76)',edge:'rgba(249,238,222,.9)'},
+  {w:.68,shadow:'rgba(24,12,10,.09)',trench:'rgba(54,28,22,.56)',base:'rgba(168,20,40,.98)',core:'rgba(234,38,58,.98)',hot:'rgba(246,156,128,.72)',edge:'rgba(244,232,216,.86)'},
+  {w:.54,shadow:'rgba(24,12,10,.08)',trench:'rgba(54,28,22,.54)',base:'rgba(152,18,36,.97)',core:'rgba(220,34,52,.96)',hot:'rgba(236,142,116,.66)',edge:'rgba(238,224,206,.82)'}
+ ]
+ const paths=[new Path2D(),new Path2D(),new Path2D()]
+ const pads=[[],[],[],[],[],[]],padR=[.58,.86,1.24,.36,1.06,1.52],junc=[],bank=[],smds=[]
+ const addBus=(cls,way,endPad)=>{
+  for(const side of [-1,1]){
+   const pts=dieRoute(side,way),P=paths[cls]
+   P.moveTo(pts[0][0],pts[0][1])
+   for(let i=1;i<pts.length;i++)P.lineTo(pts[i][0],pts[i][1])
+   if(endPad>=0)pads[endPad].push(pts[pts.length-1])
+   const jc=ringCross(pts,SCL_RING)
+   if(jc)junc.push(jc)
+   if(cls>0)for(let i=1;i<way.length-2;i++)pads[3].push(diePt(side*way[i][0],way[i][1]))
+  }
+ }
+ const addPair=(u0,u1,f0,f1,feet)=>{
+  for(const side of [-1,1]){
+   for(const u of [u0,u1]){
+    const a=diePt(side*u,f0),b=diePt(side*u,f1),P=paths[1]
+    P.moveTo(a[0],a[1]);P.lineTo(b[0],b[1])
+    pads[1].push(a,b)
+   }
+   for(const ft of feet)pads[0].push(diePt(side*u0,ft),diePt(side*u1,ft))
+  }
+ }
+ // Upper address bus: three lanes jog down in linked 45-degree steps.
+ addBus(0,[[.20,-.84],[.54,-.84],[.575,-.75],[.80,-.75]],2)
+ addBus(0,[[.20,-.66],[.52,-.66],[.555,-.57],[.855,-.57]],-1)
+ addBus(1,[[.20,-.48],[.50,-.48],[.535,-.40],[.70,-.40],[.735,-.32],[.80,-.32]],2)
+ // Lower data bus: a second run with its own jog positions.
+ addBus(0,[[.20,.84],[.52,.84],[.555,.75],[.80,.75]],2)
+ addBus(0,[[.20,.66],[.50,.66],[.535,.57],[.855,.57]],-1)
+ addBus(1,[[.20,.48],[.50,.48],[.535,.40],[.68,.40],[.715,.32],[.80,.32]],2)
+ // Center control lanes feed the contact pad banks.
+ addBus(0,[[.20,-.12],[.70,-.12],[.735,-.03],[.855,-.03]],-1)
+ addBus(1,[[.20,.12],[.70,.12],[.735,.03],[.855,.03]],-1)
+ // Two vertical crossbar trunks per wing with test vias.
+ for(const [u0,u1,fa,fb,feet] of [[.30,.338,-.84,.84,[-.60,.26,.66]],[.60,.638,-.82,.82,[-.60,.26,.66]]])addPair(u0,u1,fa,fb,feet)
+ // Via rows, micro vias, SMDs and contact pad banks, mirrored per side.
+ for(const side of [-1,1]){
+  const up=diePt(side*.855,-.57),mid=diePt(side*.855,-.03),lo=diePt(side*.855,.57)
+  bank.push({side,x:up[0],y0:up[1],y1:mid[1],y2:lo[1]})
+  for(const u of [.57,.60,.63]){
+   pads[0].push(diePt(side*u,-.30))
+   const a=diePt(side*u,-.30),b=diePt(side*u,-.40)
+   paths[2].moveTo(a[0],a[1]);paths[2].lineTo(b[0],b[1])
+  }
+  for(const u of [.575,.605,.635]){
+   pads[3].push(diePt(side*u,.30))
+   const a=diePt(side*u,.30),b=diePt(side*u,.40)
+   paths[2].moveTo(a[0],a[1]);paths[2].lineTo(b[0],b[1])
+  }
+  for(const u of [.31,.33])pads[3].push(diePt(side*u,-.30),diePt(side*u,.30))
+  for(const f of [-.30,.30]){const p=diePt(side*.42,f);smds.push([p[0],p[1],2.7,1.15,0])}
+  // Extra micro-vias, test pads and tiny parts fill the wing gaps in matching pairs.
+  for(const [u,f] of [[.36,-.57],[.40,-.57],[.44,-.57],[.36,.57],[.40,.57],[.44,.57],[.66,-.70],[.70,-.70],[.66,.70],[.70,.70],[.50,-.22],[.50,.22]])pads[3].push(diePt(side*u,f))
+  for(const [u0,u1,f] of [[.36,.44,-.57],[.36,.44,.57]]){
+   const a=diePt(side*u0,f),b=diePt(side*u1,f)
+   paths[2].moveTo(a[0],a[1]);paths[2].lineTo(b[0],b[1])
+  }
+  for(const f of [-.76,.76]){const p=diePt(side*.47,f);smds.push([p[0],p[1],2.1,.86,0])}
+ }
+ // Junction vias sit where lanes meet the limbal ring, merged when close and
+ // sorted around the rim so bold anchor pads alternate with slim vias.
+ const jr=[]
+ for(const p of junc)if(!jr.some(q=>hypot(q[0]-p[0],q[1]-p[1])<3.6))jr.push(p)
+ jr.sort((a,b)=>atan2(a[1]-EY,a[0]-EX)-atan2(b[1]-EY,b[0]-EX))
+ for(let i=0;i<jr.length;i++)pads[i%2?5:4].push(jr[i])
+ // Soft embossed drop shadow, dark trench, deep conductor base, bright core,
+ // rounded center ridge, lower-right inner shadow and upper-left bevel light.
+ for(let ci=0;ci<3;ci++){
+  const st=style[ci],P=paths[ci]
+  g.save();g.translate(.4,.56);g.strokeStyle=st.shadow;g.lineWidth=st.w*2.75;g.stroke(P);g.restore()
+  g.save();g.translate(.18,.26);g.strokeStyle='rgba(24,14,12,.075)';g.lineWidth=st.w*2.02;g.stroke(P);g.restore()
+  g.strokeStyle=st.trench;g.lineWidth=st.w*1.38;g.stroke(P)
+  g.strokeStyle=st.base;g.lineWidth=st.w*1.17;g.stroke(P)
+  g.strokeStyle=st.core;g.lineWidth=st.w*.84;g.stroke(P)
+  g.save();g.translate(-st.w*.06,-st.w*.09);g.strokeStyle=st.hot;g.lineWidth=st.w*.28;g.stroke(P);g.restore()
+  g.save();g.translate(st.w*.10,st.w*.16);g.strokeStyle='rgba(48,8,16,.28)';g.lineWidth=st.w*.22;g.stroke(P);g.restore()
+  g.save();g.translate(-st.w*.11,-st.w*.15);g.strokeStyle=st.edge;g.lineWidth=st.w*.3;g.stroke(P);g.restore()
+ }
+ // Limbal ring and charcoal connector bodies around the contact pad banks.
+ drawRing(g)
+ for(const b of bank){
+  const x=b.x,y0=b.y0-2.8,bh=(b.y2-b.y0)+5.6,bw=5.8,bx=x-3.5
+  g.fillStyle='rgba(28,16,12,.18)';g.fillRect(bx+.46,y0+.62,bw,bh)
+  let bg=g.createLinearGradient(bx,0,bx+bw,0)
+  bg.addColorStop(0,'rgba(108,92,82,.62)');bg.addColorStop(.2,'rgba(178,156,138,.72)');bg.addColorStop(.48,'rgba(228,210,192,.78)');bg.addColorStop(.76,'rgba(176,152,134,.72)');bg.addColorStop(1,'rgba(98,82,74,.64)')
+  g.fillStyle=bg;g.fillRect(bx,y0,bw,bh)
+  // Shade the lower-right of the housing so it reads as a raised ceramic block.
+  bg=g.createLinearGradient(bx,y0,bx+bw,y0+bh)
+  bg.addColorStop(0,'rgba(255,244,228,.18)');bg.addColorStop(.42,'rgba(255,240,220,0)');bg.addColorStop(.72,'rgba(40,20,16,.12)');bg.addColorStop(1,'rgba(26,14,12,.34)')
+  g.fillStyle=bg;g.fillRect(bx,y0,bw,bh)
+  g.fillStyle='rgba(26,14,12,.13)';g.fillRect(bx+.6,y0+.6,bw-1.2,bh-1.2)
+  g.strokeStyle='rgba(34,20,16,.82)';g.lineWidth=.66;g.strokeRect(bx,y0,bw,bh)
+  g.strokeStyle='rgba(232,208,186,.5)';g.lineWidth=.32;g.beginPath();g.moveTo(bx+.38,y0+bh-.7);g.lineTo(bx+.38,y0+.38);g.lineTo(bx+bw-.7,y0+.38);g.stroke()
+  g.strokeStyle='rgba(24,14,12,.56)';g.lineWidth=.44;g.beginPath();g.moveTo(bx+bw-.32,y0+.62);g.lineTo(bx+bw-.32,y0+bh-.32);g.lineTo(bx+.62,y0+bh-.32);g.stroke()
+  g.fillStyle='rgba(30,18,16,.9)';g.beginPath();g.moveTo(bx,y0);g.lineTo(bx+1.15,y0);g.lineTo(bx,y0+1.15);g.closePath();g.fill()
+ }
+ // Plated vias and domed pads: wide soft seat, dark collar, satin crimson
+ // ring, recessed dark well, domed cream-gold stud and a diffuse bevel.
+ for(let k=0;k<padR.length;k++){
+  const r=padR[k],S2=new Path2D(),S=new Path2D(),D=new Path2D()
+  for(const p of pads[k]){
+   dieDisc(S2,p[0]+.24,p[1]+.34,r*1.6)
+   dieDisc(S,p[0]+.36,p[1]+.48,r*1.33)
+   dieDisc(D,p[0],p[1],r*1.18)
+  }
+  g.fillStyle='rgba(28,16,12,.055)';g.fill(S2)
+  g.fillStyle='rgba(28,16,12,.14)';g.fill(S)
+  g.fillStyle='rgba(38,20,16,.94)';g.fill(D)
+  for(const p of pads[k]){
+   let rg=g.createRadialGradient(p[0]-r*.36,p[1]-r*.4,r*.08,p[0],p[1],r*1.04)
+   rg.addColorStop(0,'rgba(236,178,132,1)');rg.addColorStop(.2,'rgba(228,108,96,1)');rg.addColorStop(.52,'rgba(212,44,62,1)');rg.addColorStop(.8,'rgba(168,24,44,1)');rg.addColorStop(1,'rgba(106,12,28,1)')
+   g.fillStyle=rg;g.beginPath();g.arc(p[0],p[1],r*1.01,0,TAU);g.fill()
+   g.strokeStyle='rgba(70,10,18,.46)';g.lineWidth=max(.12,r*.085);g.beginPath();g.arc(p[0],p[1],r*.66,0,TAU);g.stroke()
+   rg=g.createRadialGradient(p[0]+r*.14,p[1]+r*.14,r*.02,p[0],p[1],r*.60)
+   rg.addColorStop(0,'rgba(22,8,10,1)');rg.addColorStop(.54,'rgba(40,12,16,1)');rg.addColorStop(.84,'rgba(84,20,24,1)');rg.addColorStop(1,'rgba(130,34,34,1)')
+   g.fillStyle=rg;g.beginPath();g.arc(p[0],p[1],r*.585,0,TAU);g.fill()
+   rg=g.createRadialGradient(p[0]-r*.2,p[1]-r*.22,r*.03,p[0],p[1],r*.48)
+   rg.addColorStop(0,'rgba(244,236,214,.99)');rg.addColorStop(.32,'rgba(234,218,190,.99)');rg.addColorStop(.64,'rgba(224,190,150,.99)');rg.addColorStop(.86,'rgba(198,134,98,.99)');rg.addColorStop(1,'rgba(132,66,50,.99)')
+   g.fillStyle=rg;g.beginPath();g.arc(p[0],p[1],r*.475,0,TAU);g.fill()
+   g.strokeStyle='rgba(244,214,184,.46)';g.lineWidth=max(.12,r*.1);g.beginPath();g.arc(p[0],p[1],r*.88,PI*1.05,PI*1.62);g.stroke()
+  }
+ }
+ // Bold cream contact fingers in the banks: recessed slot, shaded crimson
+ // collar, domed cream-gold strip, bevel lines and a plated pin stub.
+ for(const b of bank){
+  for(const y of [b.y0,b.y1,b.y2]){
+   const x=b.x,w=2.3,hh=3.4
+   g.fillStyle='rgba(20,12,10,.42)';g.fillRect(x-w/2-.62,y-hh/2-.62,w+1.24,hh+1.24)
+   g.fillStyle='rgba(28,16,12,.22)';g.fillRect(x-w/2-.4+.3,y-hh/2-.4+.42,w+.8,hh+.8)
+   g.fillStyle='rgba(38,20,16,.95)';g.fillRect(x-w/2-.44,y-hh/2-.44,w+.88,hh+.88)
+   let fg=g.createLinearGradient(0,y-hh/2,0,y+hh/2)
+   fg.addColorStop(0,'rgba(230,108,88,.99)');fg.addColorStop(.3,'rgba(214,38,60,.99)');fg.addColorStop(.72,'rgba(174,18,40,.99)');fg.addColorStop(1,'rgba(108,10,26,.99)')
+   g.fillStyle=fg;g.fillRect(x-w/2,y-hh/2,w,hh)
+   g.fillStyle='rgba(36,16,14,.96)';g.fillRect(x-w/2+.28,y-hh/2+.26,w-.56,hh-.52)
+   fg=g.createLinearGradient(0,y-hh/2+.4,0,y+hh/2-.4)
+   fg.addColorStop(0,'rgba(240,232,214,.99)');fg.addColorStop(.34,'rgba(232,216,190,.99)');fg.addColorStop(.72,'rgba(222,184,146,.99)');fg.addColorStop(1,'rgba(170,110,82,.99)')
+   g.fillStyle=fg;g.fillRect(x-w/2+.46,y-hh/2+.42,w-.92,hh-.84)
+   g.strokeStyle='rgba(246,236,218,.5)';g.lineWidth=.22;g.beginPath();g.moveTo(x-w/2+.52,y+hh/2-.62);g.lineTo(x-w/2+.52,y-hh/2+.52);g.lineTo(x+w/2-.62,y-hh/2+.52);g.stroke()
+   g.strokeStyle='rgba(92,46,32,.42)';g.lineWidth=.22;g.beginPath();g.moveTo(x+w/2-.52,y-hh/2+.6);g.lineTo(x+w/2-.52,y+hh/2-.52);g.lineTo(x-w/2+.6,y+hh/2-.52);g.stroke()
+   const px0=x-b.side*(w/2+1.1),px1=x-b.side*(w/2+2.4)
+   g.strokeStyle='rgba(60,10,20,.72)';g.lineWidth=.94;g.beginPath();g.moveTo(px0,y+.16);g.lineTo(px1,y+.16);g.stroke()
+   g.strokeStyle='rgba(214,44,64,.98)';g.lineWidth=.54;g.beginPath();g.moveTo(px0,y);g.lineTo(px1,y);g.stroke()
+   g.strokeStyle='rgba(238,172,146,.55)';g.lineWidth=.2;g.beginPath();g.moveTo(px0,y-.18);g.lineTo(px1,y-.18);g.stroke()
+  }
+ }
+ // SMD parts sit in the white pockets: soft shadow, ceramic body with a
+ // top-lit gradient, shaded crimson end caps and a fine top bevel line.
+ for(const [x,y,len,hh,vert] of smds){
+  const w=vert?hh:len,h=vert?len:hh
+  g.fillStyle='rgba(24,14,12,.16)';g.fillRect(x-w/2-.2+.5,y-h/2-.2+.66,w+.4,h+.4)
+  g.fillStyle='rgba(24,14,12,.33)';g.fillRect(x-w/2-.25+.34,y-h/2-.25+.48,w+.5,h+.5)
+  g.fillStyle='rgba(26,16,14,.97)';g.fillRect(x-w/2-.3,y-h/2-.3,w+.6,h+.6)
+  let sg=g.createLinearGradient(0,y-h/2,0,y+h/2)
+  sg.addColorStop(0,'rgba(242,234,216,.99)');sg.addColorStop(.42,'rgba(232,218,194,.99)');sg.addColorStop(1,'rgba(196,150,116,.99)')
+  g.fillStyle=sg;g.fillRect(x-w/2,y-h/2,w,h)
+  g.fillStyle='rgba(214,38,58,.99)'
+  if(vert){g.fillRect(x-w/2,y-h/2,w,h*.24);g.fillRect(x-w/2,y+h/2-h*.24,w,h*.24)}
+  else{g.fillRect(x-w/2,y-h/2,w*.24,h);g.fillRect(x+w/2-w*.24,y-h/2,w*.24,h)}
+  g.fillStyle='rgba(96,8,22,.34)'
+  if(vert){g.fillRect(x-w/2,y-h/2+h*.19,w,h*.05);g.fillRect(x-w/2,y+h/2-h*.24,w,h*.05)}
+  else{g.fillRect(x-w/2+w*.19,y-h/2,w*.05,h);g.fillRect(x+w/2-w*.24,y-h/2,w*.05,h)}
+  g.fillStyle='rgba(240,210,184,.44)'
+  if(vert){g.fillRect(x-w/2+.08,y-h/2+.08,w-.16,h*.05)}
+  else{g.fillRect(x-w/2+.08,y-h/2+.08,w*.05,h-.16)}
+ }
+ g.restore()
+}
+/* Bake one right-side layer, then blit it and its exact left mirror image.
+   Every vein, capillary and tiny grain on the left then matches the right. */
+function mirrorLayer(g,draw){
+ const cv=surface(ARTW,ARTH),c=cv.getContext('2d')
+ c.setTransform(AS,0,0,AS,0,0);c.lineCap='round';c.lineJoin='round'
+ draw(c)
+ g.save();g.setTransform(1,0,0,1,0,0)
+ g.drawImage(cv,0,0)
+ // Mirror across the lid tilt axis, so each left vessel sits at the same
+ // relative height inside the eye as its right twin, like the die traces.
+ const shear=2.5/HW
+ g.setTransform(-1,-shear,0,1,2*EX*AS,shear*EX*AS);g.drawImage(cv,0,0)
+ g.restore()
+}
+/* Fine organic capillaries slip out from under the iris and cross the die.
+   The right ones bake once; mirrorLayer adds the exact left twins. */
+function bakeCaps(g){
+ seeded(4471)
+ mirrorLayer(g,c=>{
+  for(let i=0;i<4;i++){
+   const a=(i-1.5)*.4+.27+(rnd()-.5)*.12
+   const r=IRIS_R+5.6+rnd()*3.4
+   const x=EX+cos(a)*r,y=EY+sin(a)*r
+   const ang=atan2(sin(a)*.5,cos(a))
+   drawVein(c,x,y,ang,10+rnd()*6,.48+rnd()*.14,2)
+  }
+ })
+}
+function bakeVeins(g){
+ seeded(90417)
+ g.lineCap='round';g.lineJoin='round'
+ // Organic crimson veins grow from under the iris on the right side.
+ mirrorLayer(g,c=>{
+  const trees=3
+  for(let i=0;i<trees;i++){
+   const spread=(i+.5)/trees*2-1
+   const a=spread*(.7+.1*rnd())+(rnd()-.5)*.07
+   const r=4.2+rnd()*4.2
+   const x=EX+cos(a)*r,y=EY+sin(a)*r*.86
+   const ang=atan2(sin(a)*.55,cos(a))
+   drawVein(c,x,y,ang,34+rnd()*9,1.0+rnd()*.26,2)
+  }
+  // Fine capillary fans weave through the wing, mirrored to the left.
+  for(let i=0;i<6;i++){
+   const u=.7+.25*rnd(),x=EX+u*HW
+   const top=lidTop(u,1),bot=lidBot(u,1)
+   const y=top+(bot-top)*(.18+.64*rnd())
+   if(hypot(x-EX,y-EY)<IRIS_R+7)continue
+   const ang=atan2((y-EY)*.5+(rnd()-.5)*9,20)
+   drawVein(c,x,y,ang,7+rnd()*7,.54+rnd()*.2,1+(i===0?1:0))
+  }
+ })
+}
+// Light decays with depth. Scatter a blurred copy of the vessel bed
+// through the cream tissue before adding the sharper superficial capillaries.
+function embedVessels(g){
+ const layer=surface(ARTW,ARTH),v=layer.getContext('2d')
+ v.setTransform(AS,0,0,AS,0,0)
+ bakeVeins(v)
+ seeded(7248)
+ mirrorLayer(v,c=>{
+  for(let j=0;j<5;j++){
+   const u=.93-.07*rnd(),f=(j-2)*.32
+   const x=EX+HW*u,y=EY+tilt(u)+f*curve(u)*HL
+   drawVein(c,x,y,PI-f*.88+(rnd()-.5)*.4,8+rnd()*7,.74+.34*rnd(),3)
+  }
+ })
+ const diffuse=pxFilterBlur(layer,.87*AS)
+ g.save();g.setTransform(1,0,0,1,0,0)
+ g.globalAlpha=.57;g.drawImage(diffuse,0,0)
+ g.globalAlpha=.70;g.drawImage(layer,0,0)
+ g.restore()
+ // Seat the board in a soft impression, with contact darkening proportional
+ // to component coverage. Keep the original copper layout and bevels.
+ v.clearRect(0,0,LW,LH);drawDie(v)
+ const contact=pxFilterBlur(layer,.60*AS),cg=contact.getContext('2d')
+ cg.globalCompositeOperation='source-in';cg.fillStyle='#441321';cg.fillRect(0,0,ARTW,ARTH)
+ g.save();g.setTransform(1,0,0,1,0,0)
+ g.globalAlpha=.41;g.drawImage(contact,.38*AS,.67*AS)
+ g.globalAlpha=.97;g.drawImage(layer,0,0)
+ g.restore()
+ g.save();g.globalAlpha=.64;bakeCaps(g);g.restore()
+}
+
+
+function lidTint(g){
+ // Soft lid occlusion sinks the die and veins into the eyeball curve.
+ g.save();g.setTransform(1,0,0,1,0,0)
+ let oc=g.createLinearGradient(0,(EY-HU)*AS,0,(EY-8)*AS)
+ oc.addColorStop(0,'rgba(38,36,36,.16)');oc.addColorStop(.5,'rgba(40,38,38,.054)');oc.addColorStop(1,'rgba(42,40,40,0)')
+ g.fillStyle=oc;g.fillRect((EX-HW-3)*AS,0,(HW*2+6)*AS,(EY-8)*AS)
+ oc=g.createLinearGradient(0,(EY+10)*AS,0,(EY+HL+2)*AS)
+ oc.addColorStop(0,'rgba(42,40,40,0)');oc.addColorStop(.55,'rgba(40,38,38,.048)');oc.addColorStop(1,'rgba(34,32,32,.135)')
+ g.fillStyle=oc;g.fillRect((EX-HW-3)*AS,(EY+10)*AS,(HW*2+6)*AS,(LH-EY-10+4)*AS)
+ g.restore()
+}
+function bakeSclera(){
+ const g=scleraCv.getContext('2d')
+ g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,ARTW,ARTH)
+ g.setTransform(AS,0,0,AS,0,0)
+ const path=eyePath(1)
+ g.save();g.clip(path)
+ // Bright pearl-white base: a clean top dome that falls to warm pearl edges.
+ let gr=g.createRadialGradient(EX,EY-7,4,EX,EY,78)
+ gr.addColorStop(0,'#f1efec');gr.addColorStop(.55,'#edeae7');gr.addColorStop(.75,'#f3f0ed');gr.addColorStop(.87,'#eeebe8');gr.addColorStop(.945,'#e2deda');gr.addColorStop(.982,'#d0cac4');gr.addColorStop(1,'#b9b2aa')
+ g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ // Equal pearl lift over both white wings keeps the tissue bright on each side.
+ for(const sx of [-1,1]){
+  gr=g.createRadialGradient(EX+sx*42,EY-1,2,EX+sx*42,EY-1,39)
+  gr.addColorStop(0,'rgba(255,254,252,.34)');gr.addColorStop(.55,'rgba(255,253,251,.2)');gr.addColorStop(1,'rgba(255,253,251,0)')
+  g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ }
+ // Light lid occlusion along the top and bottom so the white curves into the lids.
+ gr=g.createLinearGradient(0,EY-HU,0,EY-8)
+ gr.addColorStop(0,'rgba(44,34,30,.085)');gr.addColorStop(.5,'rgba(44,34,30,.03)');gr.addColorStop(1,'rgba(44,34,30,0)')
+ g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ gr=g.createLinearGradient(0,EY+12,0,EY+HL+2)
+ gr.addColorStop(0,'rgba(48,38,34,0)');gr.addColorStop(.6,'rgba(48,38,34,.032)');gr.addColorStop(1,'rgba(40,30,28,.085)')
+ g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ // Even warm pink at both corners, like thin tissue over the edge vessels.
+ for(const [cx,cy,rad,a] of [[EX-58.5,EY+2.5,12.5,.16],[EX+58.5,EY+2.5,12.5,.16]]){
+  gr=g.createRadialGradient(cx,cy,1,cx,cy,rad)
+  gr.addColorStop(0,'rgba(222,108,108,'+a+')');gr.addColorStop(.55,'rgba(222,108,108,'+(a*.34)+')');gr.addColorStop(1,'rgba(222,108,108,0)')
+  g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ }
+ // Soft rose and peach tissue clouds sit under the vessels on both wings.
+ for(const [cx,cy,rx,ry,a] of [[EX-50,EY-5,18,9,.036],[EX+50,EY-5,18,9,.036],[EX-43,EY+10,14,7,.028],[EX+43,EY+10,14,7,.028],[EX-54,EY+11,10,6,.03],[EX+54,EY+11,10,6,.03]]){
+  g.save();g.translate(cx,cy);g.scale(1,ry/rx)
+  const cg=g.createRadialGradient(0,0,1,0,0,rx)
+  cg.addColorStop(0,'rgba(228,138,130,'+a+')');cg.addColorStop(.52,'rgba(228,138,130,'+(a*.38)+')');cg.addColorStop(1,'rgba(228,138,130,0)')
+  g.fillStyle=cg;g.beginPath();g.arc(0,0,rx,0,TAU);g.fill();g.restore()
+ }
+ // Multi-scale pearl tissue mottling. Folding at EX makes every cloud and
+ // collagen band match on the left and right. Whites stay warm, never blue.
+ {
+  const w=ARTW,h=ARTH,img=g.getImageData(0,0,w,h),d=img.data
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=(y*w+x)*4;if(d[i+3]<6)continue
+   const lx=(x+.5)/AS,ly=(y+.5)/AS,u=abs(lx-EX),v=ly-EY
+   const n1=noise2(u*.075+4.2,v*.075+9.1),n2=noise2(u*.2+1.7,v*.2+3.4),n3=noise2(u*.48+8.3,v*.48+2.2)
+   const f1=sin(u*1.05+v*.27+sin(v*.24)*1.4),f2=sin((u*.42-v)*2.2+sin(u*.36)*.9)
+   const m=1.0+.06*(n1-.5)+.042*(n2-.5)+.028*(n3-.5)+.022*f1+.014*f2
+   const warm=n2-.5
+   d[i]=min(255,max(0,d[i]*m*(1+.016*warm)))
+   d[i+1]=min(255,max(0,d[i+1]*m*(1+.002*warm)))
+   d[i+2]=min(255,max(0,d[i+2]*m*(1-.008*warm)))
+  }
+  g.putImageData(img,0,0)
+ }
+ // Warm limbal tint seats the iris into the white tissue, under the ring bus.
+ gr=g.createRadialGradient(EX,EY,SCL_RING-3,EX,EY,SCL_RING+14)
+ gr.addColorStop(0,'rgba(150,30,40,0)');gr.addColorStop(.22,'rgba(172,56,58,.065)');gr.addColorStop(.58,'rgba(194,114,104,.026)');gr.addColorStop(1,'rgba(198,120,110,0)')
+ g.fillStyle=gr;g.beginPath();g.arc(EX,EY,SCL_RING+14,0,TAU);g.fill()
+ // Symmetric tissue freckles: each mark has an exact mirror twin.
+ seeded(8211)
+ for(let i=0;i<300;i++){
+  const x=EX+(.02+rnd()*.98)*(HW-4),y=EY+(rnd()*2-1)*(HU-2)
+  const r=.18+rnd()*.70,q=rnd(),a=rnd()*PI,al=rnd()
+  let col
+  if(q<.34)col='rgba(255,250,244,'+(.12+.16*al)+')'
+  else if(q<.58)col='rgba(102,82,74,'+(.05+.09*al)+')'
+  else if(q<.82)col='rgba(218,42,60,'+(.045+.07*al)+')'
+  else col='rgba(255,164,160,'+(.08+.12*al)+')'
+  for(const sx of [1,-1]){
+   g.fillStyle=col;g.beginPath();g.ellipse(EX+sx*(x-EX),y,r*1.6,r*.66,sx>0?a:PI-a,0,TAU);g.fill()
+  }
+ }
+ // Extra micro-freckles and pigment points add fine tissue grain in pairs.
+ for(let i=0;i<130;i++){
+  const x=EX+(.04+rnd()*.92)*(HW-5),y=EY+(rnd()*2-1)*(HU-3.5)
+  const r=.1+rnd()*.26,q=rnd(),al=rnd(),a=rnd()*PI
+  const col=q<.4?'rgba(150,128,116,'+(.03+.04*al)+')':q<.7?'rgba(214,72,78,'+(.025+.035*al)+')':'rgba(255,248,240,'+(.07+.09*al)+')'
+  for(const sx of [1,-1]){
+   g.fillStyle=col;g.beginPath();g.ellipse(EX+sx*(x-EX),y,r*1.45,r*.62,sx>0?a:PI-a,0,TAU);g.fill()
+  }
+ }
+ embedVessels(g);lidTint(g)
+ // Fine woven collagen texture and warm pearl grain. The pass favors tissue
+ // and leaves saturated die traces and veins crisp. Values stay below clipping
+ // so the collagen pattern survives into the shared photographic grade.
+ {
+  const w=ARTW,h=ARTH,img=g.getImageData(0,0,w,h),d=img.data
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=(y*w+x)*4;if(d[i+3]<6)continue
+   const lx=(x+.5)/AS,ly=(y+.5)/AS,u=abs(lx-EX),v=ly-EY
+   // Interlocking lamellae curve toward the corners. Larger changes in
+   // thickness affect the transmitted pink light in between the bundles.
+   const t=ly-EY-tilt((lx-EX)/HW),z=t*(1+.56*(u/HW)**2)
+   const cloud=noise2(u*.156+11,z*.19+14),wisp=noise2(u*.28+13,z*.69+5)
+   const warp=1.65*(cloud-.5)+.32*sin(u*.5+z*.13)
+   const bundle=noise2(u*.23+18,(z+warp)*1.7+22)
+   const weave=noise2(u*.48+12,(z-warp+u*.23)*2.4)
+   const fleck=hash(floor(u*AS),floor((t+60)*AS),19)-.5
+   const sat0=1-min(d[i+1],d[i+2])/max(1,d[i])
+   const tissue=1-smooth(.18,.53,sat0)
+   const relief=.135*(bundle-.5)+.09*(weave-.5)+.18*(cloud-.5)+.065*(wisp-.5)+.044*fleck
+   const nx=(lx-EX)/77,ny=t/48,nz=sqrt(max(.01,1-nx*nx-ny*ny))
+   const lambert=clamp(.956*nz-.175*nx-.224*ny)
+   const thin=1-nz,rose=.62*thin+.27*(1-cloud)+.16*(1-bundle)
+   const m=(.65+.38*lambert+.09*nz)*(1+relief*tissue)
+   const cream=clamp(.48+cloud*.5)*tissue
+   const r1=d[i]*m+9*rose*tissue
+   const g1=d[i+1]*m*(1-.048*rose*tissue)+2*cream
+   const b1=d[i+2]*m*(1-.026*rose*tissue)-5*cream
+
+
+   d[i]=min(253,max(0,r1))
+   d[i+1]=min(252,max(0,g1))
+   d[i+2]=min(251,max(0,b1))
+  }
+ g.putImageData(img,0,0)
+ }
+ g.lineJoin='round'
+ for(const [w,a] of [[9,.018],[5.5,.032],[2.8,.058],[1.4,.075]]){
+  g.strokeStyle='rgba(26,16,14,'+a+')';g.lineWidth=w;g.stroke(path)
+ }
+ g.restore()
+}
+
+/* One closed meander curve for the black outer circuit ring. It is sampled
+   once, so the baked trace and the runtime data dots use the same path. */
+function irisCircuitCurve(){
+ if(irisCircuitCurve.c)return irisCircuitCurve.c
+ const {ro,ri,half}=IRIS_CIRCUIT,H=TAU/16,pts=[],N=18
+ const add=(x,y)=>{const n=pts.length;if(n&&hypot(x-pts[n-1][0],y-pts[n-1][1])<1e-4)return;pts.push([x,y])}
+ for(let p=0;p<8;p++){
+  const b=p*TAU/8,a0=b-half,a1=b+half,ai0=b+H-half,ai1=b+H+half,an=b+TAU/8-half
+  for(let i=0;i<=N;i++){const a=a0+(a1-a0)*i/N;add(cos(a)*ro,sin(a)*ro)}
+  const x0=cos(a1)*ro,y0=sin(a1)*ro,x1=cos(ai0)*ri,y1=sin(ai0)*ri
+  for(let i=1;i<=4;i++)add(x0+(x1-x0)*i/4,y0+(y1-y0)*i/4)
+  for(let i=0;i<=N;i++){const a=ai0+(ai1-ai0)*i/N;add(cos(a)*ri,sin(a)*ri)}
+  const x2=cos(ai1)*ri,y2=sin(ai1)*ri,x3=cos(an)*ro,y3=sin(an)*ro
+  for(let i=1;i<=4;i++){if(p===7&&i===4)break;add(x2+(x3-x2)*i/4,y2+(y3-y2)*i/4)}
+ }
+ const cum=[0],n=pts.length
+ for(let i=0;i<n;i++){const a=pts[i],b=pts[(i+1)%n];cum.push(cum[i]+hypot(b[0]-a[0],b[1]-a[1]))}
+ irisCircuitCurve.c={pts,cum,total:cum[n]}
+ return irisCircuitCurve.c
+}
+function irisCircuitAt(t){
+ const c=irisCircuitCurve(),s=(((t%1)+1)%1)*c.total,n=c.pts.length
+ let lo=0,hi=n
+ while(lo+1<hi){const m=(lo+hi)>>1;if(c.cum[m]<=s)lo=m;else hi=m}
+ const a=c.pts[lo],b=c.pts[(lo+1)%n],d=c.cum[lo+1]-c.cum[lo]||1,f=(s-c.cum[lo])/d
+ return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]
+}
+/* Symmetric cybernetic iris with clean depth. All shading is radial and every
+   mark repeats evenly. Each part reads as machined metal and clean hardware:
+   radial fibers sit under the hardware, spokes have bevels, and vias and pads
+   are domed. No bloom or sheen is added.
+   Every part shares one 16-part angular grid: sixteen straight spokes with vias
+   and domed pads, an oxblood bus ring, and a black outer circuit ring whose
+   arcs sit on the spoke axes and whose vias sit on the gaps. Each 90-degree
+   quarter repeats exactly. */
+function drawIrisVia(g,x,y,r){
+ g.fillStyle='rgba(8,2,5,.30)';g.beginPath();g.arc(x,y,r+.5,0,TAU);g.fill()
+ g.fillStyle='#332022';g.beginPath();g.arc(x,y,r,0,TAU);g.fill()
+ g.fillStyle='#040102';g.beginPath();g.arc(x,y,r-.27,0,TAU);g.fill()
+ g.strokeStyle='rgba(150,116,110,.44)';g.lineWidth=.26;g.beginPath();g.arc(x,y,r-.58,0,TAU);g.stroke()
+ g.fillStyle='#000';g.beginPath();g.arc(x,y,r*.40,0,TAU);g.fill()
+ g.strokeStyle='rgba(136,86,82,.5)';g.lineWidth=.26;g.beginPath();g.arc(x,y,r*.40,0,TAU);g.stroke()
+}
+function drawIrisCircuits(g){
+ const {ro,ri,half,width,pad}=IRIS_CIRCUIT,H=TAU/16,loop=new Path2D()
+ loop.moveTo(cos(-half)*ro,sin(-half)*ro)
+ for(let p=0;p<8;p++){
+  const b=p*TAU/8
+  loop.arc(0,0,ro,b-half,b+half)
+  loop.lineTo(cos(b+H-half)*ri,sin(b+H-half)*ri)
+  loop.arc(0,0,ri,b+H-half,b+H+half)
+  loop.lineTo(cos(b+TAU/8-half)*ro,sin(b+TAU/8-half)*ro)
+ }
+ loop.closePath()
+ g.save();g.lineCap='round';g.lineJoin='round'
+ // Seat shadow, raised solder-mask edge, black trace, and a pure black core.
+ g.strokeStyle='rgba(10,2,6,.42)';g.lineWidth=width+1.25;g.stroke(loop)
+ g.strokeStyle='rgba(58,32,34,.75)';g.lineWidth=width+.42;g.stroke(loop)
+ g.strokeStyle='#030102';g.lineWidth=width;g.stroke(loop)
+ g.strokeStyle='#000';g.lineWidth=width*.46;g.stroke(loop)
+ // Short branch stubs end in round test pads in the open lane pockets.
+ const sw=.82
+ for(let k=0;k<16;k++){
+  const a=k*TAU/16,even=k%2===0,r0=even?ro:ri,r1=even?35.86:36.74
+  const sx=cos(a),sy=sin(a)
+  g.lineCap='round'
+  g.strokeStyle='rgba(10,2,6,.42)';g.lineWidth=sw+1.0;g.beginPath();g.moveTo(sx*r0,sy*r0);g.lineTo(sx*r1,sy*r1);g.stroke()
+  g.strokeStyle='rgba(58,32,34,.75)';g.lineWidth=sw+.36;g.beginPath();g.moveTo(sx*r0,sy*r0);g.lineTo(sx*r1,sy*r1);g.stroke()
+  g.strokeStyle='#030102';g.lineWidth=sw;g.beginPath();g.moveTo(sx*r0,sy*r0);g.lineTo(sx*r1,sy*r1);g.stroke()
+  const px=sx*r1,py=sy*r1,pr=.94
+  g.fillStyle='rgba(8,2,5,.28)';g.beginPath();g.arc(px,py,pr+.44,0,TAU);g.fill()
+  g.fillStyle='#332022';g.beginPath();g.arc(px,py,pr,0,TAU);g.fill()
+  g.fillStyle='#040102';g.beginPath();g.arc(px,py,pr-.23,0,TAU);g.fill()
+  g.strokeStyle='rgba(150,116,110,.42)';g.lineWidth=.24;g.beginPath();g.arc(px,py,pr-.50,0,TAU);g.stroke()
+ }
+ g.restore()
+ const rm=(ro+ri)/2
+ for(let k=0;k<16;k++){
+  const a=k*TAU/16+TAU/32
+  drawIrisVia(g,cos(a)*rm,sin(a)*rm,pad)
+ }
+}
+// The same eight reflections as the hardware. Only compute one octant.
+// The tissue slides beneath the machined parts. Its outer overscan is trimmed
+// by the bus, keeping every pad stationary even when the pupil dilates.
+const stroma=surface(IRIS_PX,IRIS_PX)
+function bell(x){return exp(-x*x)}
+function bakeStroma(){
+ const n=IRIS_PX,g=stroma.getContext('2d'),img=g.createImageData(n,n)
+ const pixels=new Uint32Array(img.data.buffer)
+ for(let y=0;y<=floor((n-1)/2);y++)for(let x=0;x<=y;x++){
+  const X=n-1-x,Y=n-1-y,u=(X-x)*.5/AS,v=(Y-y)*.5/AS
+  const r=hypot(u,v)
+  if(r>34.35)continue
+  let red=0,green=0,blue=0
+  if(r>21.7){
+   // Arc length unwrapped at mid-radius. Shorter, pale anterior threads
+   // fork over a red, more diffuse bed of broad stromal bundles.
+   const a=atan2(v,u),s=a*28,h=r-24
+   const drift=noise2(s*.29+7,h*.21+5)-.5
+   const q=s+.92*drift+.16*sin(h*.96+s*.74)+.13*sin(s*2.2+h*.45)
+   const deep=noise2(q*.48+6,h*.155+2)
+   const bed=noise2(s*.88+12,h*.25+16)
+   const grains=noise2(q*3.9,h*1.7)-.5
+   let thread=0,trench=0,veil=0
+   const lane=floor(q/1.53)
+   for(let j=lane-1;j<=lane+1;j++){
+    const id=j+40,root=1.53*(j+.18+.64*hash(id,8))
+    const width=.21+.38*hash(id,20)+.07*sin(h*.85+id)
+    const d=q-root,split=smooth(1,6.5,h+hash(id,2)*3-2)
+    const branch=d+(hash(id,4)>.5?1:-1)*split*(.56+hash(id,5)*.76)
+    const relief=bell(d/width)+.66*split*bell(branch/(width*.72))
+    thread+=relief*(.5+.5*hash(id,12))*(.85+.15*sin(h*1.3+id))
+    trench+=bell((d+.43)/(width*.82))
+    veil+=bell(d/(width+.65))*.48
+   }
+   // Broken folds with a steep dark flank, softly backlit on the inside.
+   const c=cos(16*a),warp=.63*(noise2(s*.46,12)-.5)
+   const lip=r-(24.85+.29*c+.38*cos(32*a)+warp)
+   const f=r-(27.15+.33*c+warp),b=r-(30.52-.32*c+warp*.7)
+   const folds=(.8+.4*bed)*(.55*bell(f/.5)+.44*bell(b/.44))
+   const crest=.25*bell((f+.52)/.32)+.24*bell((b+.46)/.29)
+   const crypt=bell((lip-.78)/1.04)*smooth(.33,.66,noise2(q*.61,19))
+   const rim=bell(lip/.43),scatter=bell((lip+.13)/1.22)
+   const volume=.34+.58*deep+.19*bed+.18*veil-.19*trench+.08*grains
+   const light=clamp(volume+.69*thread+.34*rim+crest-folds-.57*crypt-.27*bell((lip+.65)/.41),.06,1.65)
+   const depth=(.77+.23*smooth(23.8,26.6,r))*(1-.48*smooth(31,33.5,r))
+   const glint=(.43*rim+.52*crest+thread*.84)*light*depth
+   red=(15+light*156+14*scatter)*depth
+   green=(3+11*light+78*glint+8*scatter)*depth
+   blue=(10+22*light+34*glint+9*bed)*depth
+   const aperture=smooth(21.8,23.94,r),ember=bell((r-23.47)/.47)
+   red=red*aperture+133*ember
+   green=green*aperture+32*ember
+   blue=blue*aperture+19*ember
+  }
+  const p=(255<<24)|(round(blue)<<16)|(round(green)<<8)|min(251,round(red))
+  pixels[y*n+x]=pixels[y*n+X]=pixels[Y*n+x]=pixels[Y*n+X]=
+  pixels[x*n+y]=pixels[X*n+y]=pixels[x*n+Y]=pixels[X*n+Y]=p
+ }
+ g.putImageData(img,0,0)
+}
+
+// A very broad upper-left reflection and a shorter return along the
+// refracting limb. Keep the central black aperture free of any light wash.
+const dome=surface(IRIS_PX,IRIS_PX)
+function bakeDome(){
+ const g=dome.getContext('2d'),mid=IRIS_PX/2
+ g.setTransform(AS,0,0,AS,mid,mid)
+ const ring=new Path2D()
+ ring.arc(0,0,38.7,0,TAU);ring.moveTo(23,0);ring.arc(0,0,23,0,TAU)
+ g.clip(ring,'evenodd')
+ for(const [x,y,w,h,angle,alpha] of [[-17,-21,18,6,-.67,.13],[-20,-19,7.2,1.54,-.78,.31],[22,19,14,3.5,-.76,.063]]){
+  g.save();g.translate(x,y);g.rotate(angle);g.scale(w,h)
+  const light=g.createRadialGradient(0,0,0,0,0,1)
+  light.addColorStop(0,'rgba(255,234,206,'+alpha+')')
+  light.addColorStop(1,'rgba(255,216,202,0)')
+  g.fillStyle=light;g.fillRect(-1,-1,2,2);g.restore()
+ }
+}
+
+
+function bakeIris(){
+ const g=irisCv.getContext('2d')
+ g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,IRIS_PX,IRIS_PX)
+ g.setTransform(AS,0,0,AS,0,0)
+ // Center on the exact canvas grid center, so the drawImage blit into the eye
+ // keeps the iris on the eye center and mirror twins land on matching pixels.
+ // Canvas center on the pixel grid, shared by the draw transform and the loops.
+ const C=IRIS_PX/AS/2
+ g.save();g.translate(C,C)
+ g.save()
+ g.beginPath();g.arc(0,0,IRIS_R-.9,0,TAU);g.clip()
+ // One centered crimson base with a deeper edge, so the annulus reads as a
+ // clean even band of tissue around the black pupil field.
+ let gr=g.createRadialGradient(0,0,0,0,0,IRIS_R)
+ gr.addColorStop(0,'#7a1220');gr.addColorStop(.542,'#a61a2a');gr.addColorStop(.6,'#b61e2e');gr.addColorStop(.72,'#c62232');gr.addColorStop(.83,'#b41c2c');gr.addColorStop(.93,'#931626');gr.addColorStop(1,'#6a1022')
+ g.fillStyle=gr;g.fillRect(-IRIS_R,-IRIS_R,IRIS_R*2,IRIS_R*2)
+ // Even crimson annulus for the wiring, a touch richer in the channel middle.
+ gr=g.createRadialGradient(0,0,24.2,0,0,34.8)
+ gr.addColorStop(0,'rgba(146,18,30,0)');gr.addColorStop(.16,'rgba(124,14,26,.30)');gr.addColorStop(.5,'rgba(136,18,30,.24)');gr.addColorStop(.86,'rgba(102,12,24,.32)');gr.addColorStop(1,'rgba(72,10,18,0)')
+ g.fillStyle=gr;g.beginPath();g.arc(0,0,34.8,0,TAU);g.fill()
+ // Open the inner annulus over the compliant stroma layer.
+ g.globalCompositeOperation='destination-out'
+ g.beginPath();g.arc(0,0,32.94,0,TAU);g.fillStyle='#000';g.fill()
+ g.globalCompositeOperation='source-over'
+ g.lineCap='butt';g.lineJoin='miter'
+ // Soft occlusion under the sixteen spokes.
+ for(let k=0;k<16;k++){
+  const a=k*TAU/16,ca=cos(a),sa=sin(a)
+  g.strokeStyle='rgba(22,4,10,.30)';g.lineWidth=5.2
+  g.beginPath();g.moveTo(ca*23.9,sa*23.9);g.lineTo(ca*33.0,sa*33.0);g.stroke()
+  g.strokeStyle='rgba(22,4,10,.42)';g.lineWidth=3.3
+  g.beginPath();g.moveTo(ca*24.1,sa*24.1);g.lineTo(ca*32.9,sa*32.9);g.stroke()
+ }
+ // Sixteen straight circuit spokes in dark oxblood metal, each with a
+ // machined via and a domed end pad. All shading is radial, so every spoke
+ // gets the same light and the sixteen parts repeat exactly.
+ const spokeMetal=g.createRadialGradient(0,0,24.0,0,0,32.5)
+ spokeMetal.addColorStop(0,'#2a070e');spokeMetal.addColorStop(.18,'#4e0e18');spokeMetal.addColorStop(.46,'#7a1822');spokeMetal.addColorStop(.7,'#9a222c');spokeMetal.addColorStop(.92,'#6a141e');spokeMetal.addColorStop(1,'#340a12')
+ for(let k=0;k<16;k++){
+  const a=k*TAU/16,ca=cos(a),sa=sin(a)
+  g.strokeStyle='rgba(18,4,10,.94)';g.lineWidth=2.5
+  g.beginPath();g.moveTo(ca*24.05,sa*24.05);g.lineTo(ca*32.48,sa*32.48);g.stroke()
+  g.strokeStyle=spokeMetal;g.lineWidth=2.08
+  g.beginPath();g.moveTo(ca*24.12,sa*24.12);g.lineTo(ca*32.45,sa*32.45);g.stroke()
+  // Subtle ember ridge along the rod, with a dark edge on both sides.
+  g.strokeStyle='rgba(218,72,70,.30)';g.lineWidth=.42
+  g.beginPath();g.moveTo(ca*24.55,sa*24.55);g.lineTo(ca*31.9,sa*31.9);g.stroke()
+  // Via: raised dark rivet with a turned groove and a deep ember center.
+  const vx=ca*27.6,vy=sa*27.6
+  dot(g,vx,vy,2.05,'rgba(14,3,8,.28)')
+  dot(g,vx,vy,1.84,'rgba(14,3,8,.78)')
+  gr=g.createRadialGradient(vx-.45,vy-.45,.06,vx,vy,1.58)
+  gr.addColorStop(0,'#cc504c');gr.addColorStop(.2,'#86202a');gr.addColorStop(.48,'#52101a');gr.addColorStop(.72,'#741822');gr.addColorStop(.93,'#2c080f');gr.addColorStop(1,'#16040a')
+  g.fillStyle=gr;g.beginPath();g.arc(vx,vy,1.58,0,TAU);g.fill()
+  dot(g,vx,vy,.58,'rgba(158,34,42,.92)')
+  dot(g,vx,vy,.24,'rgba(24,5,10,.9)')
+ }
+ // Even dark oxblood bus ring with a radial metal gradient across its width.
+ const busMetal=g.createRadialGradient(0,0,32.4,0,0,35.1)
+ busMetal.addColorStop(0,'#24060d');busMetal.addColorStop(.18,'#4c0e18');busMetal.addColorStop(.42,'#8a1e28');busMetal.addColorStop(.58,'#b02c34');busMetal.addColorStop(.74,'#781822');busMetal.addColorStop(.9,'#4a0e18');busMetal.addColorStop(1,'#20060c')
+ g.strokeStyle='rgba(18,4,9,.82)';g.lineWidth=2.58;g.beginPath();g.arc(0,0,33.75,0,TAU);g.stroke()
+ g.strokeStyle=busMetal;g.lineWidth=2.22;g.beginPath();g.arc(0,0,33.75,0,TAU);g.stroke()
+ g.strokeStyle='rgba(226,84,80,.28)';g.lineWidth=.36;g.beginPath();g.arc(0,0,33.45,0,TAU);g.stroke()
+ g.strokeStyle='rgba(22,4,9,.62)';g.lineWidth=.5;g.beginPath();g.arc(0,0,34.84,0,TAU);g.stroke()
+ // Domed end pads sit on the bus ring, shaded from the iris center.
+ for(let k=0;k<16;k++){
+  const a=k*TAU/16,ca=cos(a),sa=sin(a),px=ca*32.45,py=sa*32.45
+  dot(g,px,py,2.44,'rgba(14,3,8,.28)')
+  dot(g,px,py,2.24,'rgba(12,3,8,.78)')
+  gr=g.createRadialGradient(px-.55,py-.55,.08,px,py,2.0)
+  gr.addColorStop(0,'#c64c48');gr.addColorStop(.2,'#88222c');gr.addColorStop(.46,'#5a121c');gr.addColorStop(.72,'#7e1c26');gr.addColorStop(.92,'#320912');gr.addColorStop(1,'#16040a')
+  g.fillStyle=gr;g.beginPath();g.arc(px,py,1.96,0,TAU);g.fill()
+  g.strokeStyle='rgba(232,92,84,.26)';g.lineWidth=.28;g.beginPath();g.arc(px,py,1.34,0,TAU);g.stroke()
+  g.strokeStyle='rgba(20,4,10,.55)';g.lineWidth=.26;g.beginPath();g.arc(px,py,1.68,0,TAU);g.stroke()
+  dot(g,px,py,.42,'rgba(158,34,42,.88)')
+ }
+ // Black outer circuit ring: a closed meander trace that runs around the
+ // crimson outer band, with sixteen round vias on the gaps. Red tissue stays
+ // visible in the pockets between the two lanes, so the black traces read as
+ // printed circuits seated into the red iris.
+ drawIrisCircuits(g)
+ // Even limbal shadow kept light across the circuit band, darkest at the rim.
+ gr=g.createRadialGradient(0,0,IRIS_R-4.6,0,0,IRIS_R)
+ gr.addColorStop(0,'rgba(18,6,12,0)');gr.addColorStop(.42,'rgba(26,10,16,.07)');gr.addColorStop(.74,'rgba(18,6,12,.30)');gr.addColorStop(.92,'rgba(10,3,8,.80)');gr.addColorStop(1,'rgba(6,2,6,.97)')
+ g.fillStyle=gr;g.fillRect(-IRIS_R,-IRIS_R,IRIS_R*2,IRIS_R*2)
+ g.restore()
+ // Symmetric limbal rim rings: dark seat, crimson wall, thin bronze bevel.
+ g.lineCap='butt'
+ g.strokeStyle='rgba(22,6,9,.48)';g.lineWidth=3.0;g.beginPath();g.arc(0,0,IRIS_R,0,TAU);g.stroke()
+ g.strokeStyle='rgba(26,6,10,.95)';g.lineWidth=2.1;g.beginPath();g.arc(0,0,IRIS_R,0,TAU);g.stroke()
+ g.strokeStyle='rgba(150,34,42,.62)';g.lineWidth=.5;g.beginPath();g.arc(0,0,IRIS_R-1.0,0,TAU);g.stroke()
+ g.strokeStyle='rgba(198,146,120,.48)';g.lineWidth=.78;g.beginPath();g.arc(0,0,IRIS_R+1.9,0,TAU);g.stroke()
+ g.restore()
+}
+/* Lock the eight mirror and quarter-turn twins in device pixels. Run this last,
+   after the grade and clarity passes, so every quarter and mirror stays exact. */
+function lockIrisSymmetry(cv){
+ const g=cv.getContext('2d'),n=cv.width,img=g.getImageData(0,0,n,n),d=img.data,src=d
+ for(let y=0;y<=floor((n-1)*.5);y++)for(let x=0;x<=y;x++){
+  const x1=n-1-x,y1=n-1-y
+  const xs=[x,x1,x,x1,y,y1,y1,y],ys=[y,y,y1,y1,x,x1,x,x1]
+  let sa=0,sr=0,sg=0,sb=0
+  for(let k=0;k<8;k++){const i=(ys[k]*n+xs[k])*4,a=src[i+3];sa+=a;sr+=src[i]*a;sg+=src[i+1]*a;sb+=src[i+2]*a}
+  const na=round(sa/8),nr=sa?round(sr/sa):0,ng=sa?round(sg/sa):0,nb=sa?round(sb/sa):0
+  for(let k=0;k<8;k++){const i=(ys[k]*n+xs[k])*4;d[i]=nr;d[i+1]=ng;d[i+2]=nb;d[i+3]=na}
+ }
+ g.putImageData(img,0,0)
+}
+/* Lighting helpers: clipped bands that follow the lids make curved cast shadows. */
+function lxBandPath(sign,d0,d1,slope=0){
+ const p=new Path2D(),N=72
+ const yAt=(u,d)=>{const cu=clamp(u,-1,1),dd=d*(1+slope*u);return sign>0?lidTop(cu,1)+dd:lidBot(cu,1)-dd}
+ for(let i=0;i<=N;i++){const u=-1.02+2.04*i/N,x=EX+u*HW,y=yAt(u,d0);i?p.lineTo(x,y):p.moveTo(x,y)}
+ for(let i=N;i>=0;i--){const u=-1.02+2.04*i/N;p.lineTo(EX+u*HW,yAt(u,d1))}
+ p.closePath();return p
+}
+function lxNestedShadow(g,sign,depth,alphaTop,steps,color,slope=0){
+ const a=1-pow(1-alphaTop,1/steps)
+ g.save();g.fillStyle=color;g.globalAlpha=a
+ for(let k=steps;k>=1;k--)g.fill(lxBandPath(sign,0,depth*k/steps,slope))
+ g.restore()
+}
+function bakeShade(){
+ const g=shadeCv.getContext('2d')
+ g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,ARTW,ARTH)
+ g.setTransform(AS,0,0,AS,0,0)
+ g.save();g.clip(eyePath(1))
+ // Deep curved cast shadow from the upper lid, with a softer penumbra under it.
+ lxNestedShadow(g,1,15.5,.47,15,'#0f0608',.22)
+ lxNestedShadow(g,1,7,.07,7,'#0d0507',.16)
+ // Dark contact line where the upper lid touches the globe.
+ lxNestedShadow(g,1,3.0,.27,6,'#070306',.12)
+ // Soft shade under the lower lid, with a tighter contact line at the rim.
+ lxNestedShadow(g,-1,7.4,.26,8,'#0f0608',-.12)
+ lxNestedShadow(g,-1,2.2,.06,5,'#080406',-.06)
+ let gr
+ // Corner depth: both corners fall into warm shade, the right corner more.
+ for(const [cx,rr,a] of [[EX-HW+3,17.5,.34],[EX+HW-3,17.5,.46]]){
+  gr=g.createRadialGradient(cx,EY,1,cx,EY,rr)
+  gr.addColorStop(0,'rgba(14,6,9,'+a+')');gr.addColorStop(.55,'rgba(14,6,9,'+(a*.44)+')');gr.addColorStop(1,'rgba(14,6,9,0)')
+  g.fillStyle=gr;g.beginPath();g.arc(cx,EY,rr,0,TAU);g.fill()
+ }
+ // Spherical falloff: upper-left stays open while the globe rolls into warm
+ // shadow at the lower-right rim.
+ gr=g.createRadialGradient(EX-18,EY-13,5,EX-18,EY-13,86)
+ gr.addColorStop(0,'rgba(16,6,10,0)');gr.addColorStop(.58,'rgba(16,6,10,0)');gr.addColorStop(.82,'rgba(20,7,11,.04)');gr.addColorStop(.93,'rgba(16,5,9,.11)');gr.addColorStop(.98,'rgba(12,4,8,.19)');gr.addColorStop(1,'rgba(8,3,6,.26)')
+ g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ // Lower-right crescent deepens the turn of the eyeball, away from the key light.
+ gr=g.createRadialGradient(EX+34,EY+28,4,EX+34,EY+28,58)
+ gr.addColorStop(0,'rgba(14,4,9,.04)');gr.addColorStop(.55,'rgba(14,4,9,.018)');gr.addColorStop(1,'rgba(14,4,9,0)')
+ g.fillStyle=gr;g.fillRect(EX-HW-3,EY-46,HW*2+6,92)
+ g.restore()
+}
+/* Pipeline helpers: a mild tone curve and local contrast give the baked eye
+   layers crisp depth. They run once at bake. */
+function pxFilterBlur(cv,px){
+ const b=surface(cv.width,cv.height),g=b.getContext('2d')
+ g.filter='blur('+px+'px)';g.drawImage(cv,0,0);g.filter='none'
+ return b
+}
+function pxTone(cv,k){
+ const g=cv.getContext('2d'),img=g.getImageData(0,0,cv.width,cv.height),d=img.data
+ for(let i=0;i<d.length;i+=4){
+  if(!d[i+3])continue
+  const r=d[i],gr=d[i+1],b=d[i+2],y=(.2126*r+.7152*gr+.0722*b)/255
+  const y2=y+(y*y*(3-2*y)-y)*k,s=y>1e-4?y2/y:0
+  d[i]=r*s;d[i+1]=gr*s;d[i+2]=b*s
+ }
+ g.putImageData(img,0,0)
+}
+function pxClarity(cv,radius,amt){
+ const g=cv.getContext('2d'),w=cv.width,h=cv.height,img=g.getImageData(0,0,w,h),d=img.data
+ const bl=pxFilterBlur(cv,radius).getContext('2d').getImageData(0,0,w,h).data
+ for(let i=0;i<d.length;i+=4){
+  if(d[i+3]<252||bl[i+3]<252)continue
+  // Sharpen luma only and scale RGB together, so crisp edges keep their hue.
+  const y=.2126*d[i]+.7152*d[i+1]+.0722*d[i+2]
+  const by=.2126*bl[i]+.7152*bl[i+1]+.0722*bl[i+2]
+  const s=clamp((y+(y-by)*amt)/max(y,1),0,1.6)
+  let rr=d[i]*s,gg=d[i+1]*s,bb=d[i+2]*s
+  // Soft ceiling keeps sharpened peaks below 250, so no art pixel clips.
+  const mx=max(rr,gg,bb),cap=246
+  if(mx>cap){const q=cap/mx;rr*=q;gg*=q;bb*=q}
+  d[i]=rr;d[i+1]=gg;d[i+2]=bb
+ }
+ g.putImageData(img,0,0)
+}
+/* Push the eye colours away from grey so the whole eye reads more vivid.
+   Luma stays the same, so shading and shadows keep their depth. */
+function saturateLayer(cv,amt){
+ const g=cv.getContext('2d'),w=cv.width,h=cv.height,img=g.getImageData(0,0,w,h),d=img.data
+ for(let i=0;i<d.length;i+=4){
+  const r=d[i],gr=d[i+1],b=d[i+2],y=.2126*r+.7152*gr+.0722*b
+  d[i]=y+(r-y)*amt;d[i+1]=y+(gr-y)*amt;d[i+2]=y+(b-y)*amt
+ }
+ g.putImageData(img,0,0)
+}
+/* Lift midtones while leaving zero pixels black. Alpha stays the same, so the
+   area outside the eye remains pure OLED black. */
+function pxRich(cv,exposure,gamma){
+ const g=cv.getContext('2d'),img=g.getImageData(0,0,cv.width,cv.height),d=img.data
+ for(let i=0;i<d.length;i+=4){
+  if(!d[i+3])continue
+  let r=d[i]/255,gr=d[i+1]/255,b=d[i+2]/255
+  if(r+gr+b===0)continue
+  r=min(1,pow(r,gamma)*exposure);gr=min(1,pow(gr,gamma)*exposure);b=min(1,pow(b,gamma)*exposure)
+  d[i]=round(r*255);d[i+1]=round(gr*255);d[i+2]=round(b*255)
+ }
+ g.putImageData(img,0,0)
+}
+/* Hue-true photographic light pass. A smooth, toe-protected midtone lift
+   raises the max channel while keeping deep shadows dark; a soft ceiling
+   grades highlights below 1, then saturation expands chroma around the max.
+   Hue stays exact, zero pixels stay zero, and alpha is untouched for OLED black. */
+function pxHSV(cv,lift,satMul,cap=.995,toe0=.03,toe1=.28){
+ const g=cv.getContext('2d'),img=g.getImageData(0,0,cv.width,cv.height),d=img.data
+ for(let i=0;i<d.length;i+=4){
+  if(!d[i+3])continue
+  const r=d[i]/255,gr=d[i+1]/255,b=d[i+2]/255,V=max(r,gr,b)
+  if(V===0)continue
+  const t=clamp((V-toe0)/(toe1-toe0)),w=t*t*(3-2*t)
+  const V2=min(cap,V+lift*V*(1-V)*w),k=V2/V*satMul
+  d[i]=round(clamp(V2-(V-r)*k)*255);d[i+1]=round(clamp(V2-(V-gr)*k)*255);d[i+2]=round(clamp(V2-(V-b)*k)*255)
+ }
+ g.putImageData(img,0,0)
+}
+/* Saturate around each pixel's max channel, so hue stays exact. Warm gold
+   stays gold instead of turning lemon, and reds stay deep crimson. Zero
+   pixels and alpha are untouched, so the black stays pure. */
+function saturateHue(cv,amt){
+ const g=cv.getContext('2d'),img=g.getImageData(0,0,cv.width,cv.height),d=img.data
+ for(let i=0;i<d.length;i+=4){
+  if(!d[i+3])continue
+  const r=d[i],gr=d[i+1],b=d[i+2],m=max(r,gr,b)
+  if(m===0)continue
+  d[i]=max(0,round(m-(m-r)*amt));d[i+1]=max(0,round(m-(m-gr)*amt));d[i+2]=max(0,round(m-(m-b)*amt))
+ }
+ g.putImageData(img,0,0)
+}
+/* Single-pass photographic grade. It works in float until the final write,
+   so saturation, midtone lift and the highlight shoulder never clamp one
+   another in 8-bit. V (max channel) carries the tone and S carries chroma;
+   hue comes from the original channel ratios, so gold and crimson stay true.
+   Zero pixels and alpha are untouched, so the area outside the eye stays pure
+   OLED black. The soft shoulder keeps bright fibers and metal detail alive. */
+/* Photographic luma/chroma grade. Tone acts on true luminance, so texture in
+   any channel survives even when the red channel is near its ceiling. Chroma
+   is scaled around luma with warmth-preserving gold and crimson trims, then a
+   soft per-channel shoulder keeps every art pixel below the clip point.
+   EYE_SAT drives the chroma amount. Zero pixels and alpha stay untouched, so
+   the area outside the eye stays pure OLED black. */
+function gradeLayer(cv,o){
+ const g=cv.getContext('2d'),img=g.getImageData(0,0,cv.width,cv.height),d=img.data
+ const k=1+(EYE_SAT-1)*(o.sat??.6),kRed=o.kRed??k,gamma=o.gamma??.93,gain=o.gain??1.04,lift=o.lift??.20
+ const knee=o.knee??.82,ceil=o.ceil??.965,kneeC=o.kneeC??.88
+ const blueCut=o.blueCut??0,goldTrim=o.goldTrim??0,redCut=o.redCut??0
+ const sc=(x)=>x>kneeC?kneeC+(ceil-kneeC)*(1-exp(-(x-kneeC)/(ceil-kneeC))):x
+ for(let i=0;i<d.length;i+=4){
+  if(!d[i+3])continue
+  const r=d[i]/255,gr=d[i+1]/255,b=d[i+2]/255
+  const Y=.2126*r+.7152*gr+.0722*b
+  if(Y<=0)continue
+  const w0=smooth(.03,.22,Y)
+  let yt=Y+(pow(Y,gamma)-Y)*w0
+  yt=yt*gain+lift*Y*(1-Y)*w0
+  if(yt>knee)yt=knee+(ceil-knee)*(1-exp(-(yt-knee)/(ceil-knee)))
+  yt=min(yt,ceil)
+  // Deep red tissue and crimson hardware get a stronger chroma boost than
+  // orange or pearl. The weight fades smoothly across the red threshold, so
+  // no pixel ring or hard seam can form inside the iris.
+  const q=gr/max(r,1e-4)
+  const wr=r>=gr?1-smooth(.36,.54,q):0
+  const kk=k+(kRed-k)*wr
+  let ro=yt+(r-Y)*kk,go=yt+(gr-Y)*kk,bo=yt+(b-Y)*kk
+  // Gold pixels: trim green a little and pull the blue tail, when requested.
+  if(r>=gr&&gr>=b){
+   const wg=smooth(.22,.62,Y)
+   if(wg>0){go*=1-goldTrim*wg;bo*=1-blueCut*wg}
+  }
+  // Crimson pixels: pull blue toward green so reds read deep warm crimson,
+  // not rose or brown. The weight fades smoothly with the red amount.
+  if(redCut&&wr>0&&bo>0)bo*=1-redCut*wr
+  ro=ro>0?sc(ro):0;go=go>0?sc(go):0;bo=bo>0?sc(bo):0
+  d[i]=round(min(ro,ceil)*255);d[i+1]=round(min(go,ceil)*255);d[i+2]=round(min(bo,ceil)*255)
+ }
+ g.putImageData(img,0,0)
+}
+function bakeLayers(){
+ bakeSclera();bakeIris();bakeShade();bakeStroma();bakeDome()
+ // Luma/chroma grade with headroom keeps every fiber and facet below clip.
+ gradeLayer(irisCv,{sat:.37,kRed:1.37,gamma:.95,gain:1.04,lift:.15,knee:.84,ceil:.965,kneeC:.88,redCut:.45})
+ gradeLayer(scleraCv,{sat:.30,kRed:1.31,gamma:.97,gain:1.01,lift:.085,knee:.86,ceil:.965,kneeC:.90,redCut:.28})
+ // Fine luma-only clarity after the grade restores fiber bite.
+ pxClarity(irisCv,AS*.42,.07);pxClarity(scleraCv,AS*.48,.055)
+ // Lock the eight mirror and quarter-turn twins last, after every pass.
+ lockIrisSymmetry(irisCv);bakeOptics()
+}
+
+function lidRim(open,off,u0,u1,upper){
+ const p=new Path2D(),N=72
+ for(let i=0;i<=N;i++){
+  const u=u0+(u1-u0)*i/N,x=EX+u*HW
+  const y=upper?lidTop(u,open)-off:lidBot(u,open)+off
+  i?p.lineTo(x,y):p.moveTo(x,y)
+ }
+ return p
+}
+function drawSocket(c,open){
+ const rimStroke=(p,col,lw)=>{c.strokeStyle=col;c.lineWidth=lw;c.stroke(p)}
+ const up=lidRim(open,2.25,-.965,.965,true),upIn=lidRim(open,1.0,-.9,.9,true)
+ const lo=lidRim(open,2.15,-.9,.9,false),loIn=lidRim(open,.95,-.84,.84,false)
+ c.save();c.lineJoin='round';c.lineCap='round'
+ // Deep contact shadow falls from the lids onto the globe.
+ rimStroke(lidRim(open,-1.25,-.96,.96,true),'rgba(10,5,8,.24)',4.3)
+ rimStroke(lidRim(open,-.95,-.9,.9,true),'rgba(10,5,8,.34)',2.1)
+ rimStroke(lidRim(open,-1.9,-.9,.88,true),'rgba(10,5,8,.16)',2.6)
+ // Dark seat under both rails.
+ for(const p of [up,lo])rimStroke(p,'rgba(6,3,6,.97)',5.6)
+ // Vertical warm-metal gradient makes the pearl rails read as solid beveled bars.
+ let gr=c.createLinearGradient(0,EY-HU-5,0,EY+HL+5)
+ gr.addColorStop(0,'rgba(247,240,228,.99)');gr.addColorStop(.22,'rgba(242,232,217,.99)');gr.addColorStop(.46,'rgba(208,184,164,.99)');gr.addColorStop(.58,'rgba(164,132,114,.99)');gr.addColorStop(.8,'rgba(238,224,206,.99)');gr.addColorStop(1,'rgba(148,116,100,.99)')
+ rimStroke(up,gr,3.35);rimStroke(lo,gr,3.15)
+ // Upper rail: dark bevel edge, satin ivory body, soft ridge, warm lower shade.
+ rimStroke(up,'rgba(42,22,18,.86)',2.5)
+ rimStroke(up,'rgba(245,236,220,.99)',1.84)
+ c.save();c.translate(-.08,-.26);rimStroke(up,'rgba(252,245,232,.84)',.46);c.restore()
+ c.save();c.translate(.05,.55);rimStroke(up,'rgba(90,50,40,.44)',.56);c.restore()
+ // Inner crimson rail with groove, satin core and fine edge bevels.
+ rimStroke(upIn,'rgba(52,12,18,.86)',1.86)
+ rimStroke(upIn,'rgba(226,38,60,.98)',1.24)
+ c.save();c.translate(-.06,-.12);rimStroke(upIn,'rgba(244,156,132,.72)',.38);c.restore()
+ c.save();c.translate(.05,.16);rimStroke(upIn,'rgba(86,12,24,.52)',.38);c.restore()
+ // Lower rail: slightly thinner, with the same satin layers.
+ rimStroke(lo,'rgba(42,22,18,.86)',2.46)
+ rimStroke(lo,'rgba(241,230,214,.99)',1.68)
+ c.save();c.translate(.05,.5);rimStroke(lo,'rgba(90,50,40,.38)',.48);c.restore()
+ rimStroke(loIn,'rgba(54,12,18,.84)',1.32)
+ rimStroke(loIn,'rgba(218,36,58,.96)',.98)
+ c.save();c.translate(-.05,-.09);rimStroke(loIn,'rgba(240,148,126,.64)',.3);c.restore()
+ c.restore()
+ // Machined fasteners at the four rim ends: seat shadow, dark collar, metal
+ // ring, domed ruby core and a small top-left bevel crescent.
+ for(const [u,upper] of [[-.965,true],[.965,true],[-.9,false],[.9,false]]){
+  const x=EX+u*HW,y=upper?lidTop(u,open)-2.25:lidBot(u,open)+2.15
+  dot(c,x+.18,y+.25,1.78,'rgba(14,8,8,.32)')
+  dot(c,x,y,1.6,'rgba(16,10,10,.98)')
+  dot(c,x,y,1.24,'rgba(30,18,16,.98)')
+  let rg=c.createRadialGradient(x-.42,y-.46,.05,x,y,1.22)
+  rg.addColorStop(0,'rgba(238,226,206,.99)');rg.addColorStop(.45,'rgba(214,186,162,.99)');rg.addColorStop(.82,'rgba(148,112,96,.99)');rg.addColorStop(1,'rgba(68,44,38,.99)')
+  c.fillStyle=rg;c.beginPath();c.arc(x,y,1.18,0,TAU);c.fill()
+  rg=c.createRadialGradient(x-.17,y-.2,.04,x,y,.58)
+  rg.addColorStop(0,'rgba(238,140,114,.99)');rg.addColorStop(.42,'rgba(220,40,62,.99)');rg.addColorStop(1,'rgba(104,10,24,.99)')
+  c.fillStyle=rg;c.beginPath();c.arc(x,y,.57,0,TAU);c.fill()
+  c.strokeStyle='rgba(255,255,248,.56)';c.lineWidth=.2;c.beginPath();c.arc(x,y,1.13,PI*1.04,PI*1.6);c.stroke()
+ }
+}
+/* Pupil: one clean red triangle that points down, with a dark red edge. It is
+   80% of the pupil radius. It shrinks while the mouse moves and grows back
+   when the mouse stops. The garnet shading is centered on the vertical axis,
+   so the left and right halves match exactly: deep crimson lower point and a
+   soft inner facet. No gloss is added. */
+function drawPupil(c,px,py,pr){
+ const r=pr*TRI_SCALE,hw=r*.8660254
+ const tri=()=>{c.beginPath();c.moveTo(px,py+r);c.lineTo(px+hw,py-r*.5);c.lineTo(px-hw,py-r*.5);c.closePath()}
+ c.save();c.lineJoin='miter'
+ // Soft layered socket shadow seats the stone into the bright iris.
+ tri();c.strokeStyle='rgba(34,2,9,.18)';c.lineWidth=max(4.0,r*.30);c.stroke()
+ tri();c.strokeStyle='rgba(30,2,9,.38)';c.lineWidth=max(2.6,r*.18);c.stroke()
+ tri();c.strokeStyle='rgba(26,2,8,.52)';c.lineWidth=max(1.5,r*.09);c.stroke()
+ // Base garnet body: lit crimson crown falls to a deep garnet point.
+ let gr=c.createLinearGradient(0,py-r*.5,0,py+r)
+ gr.addColorStop(0,'#dc182a');gr.addColorStop(.32,'#d60a20');gr.addColorStop(.62,'#b8061b');gr.addColorStop(.86,'#8e0416');gr.addColorStop(1,'#5e0210')
+ tri();c.fillStyle=gr;c.fill()
+ c.save();tri();c.clip()
+ // Inner wall shadow just under the top facet makes the rim read thick.
+ gr=c.createLinearGradient(0,py-r*.5,0,py-r*.5+r*.3)
+ gr.addColorStop(0,'rgba(34,0,8,.46)');gr.addColorStop(.45,'rgba(40,0,8,.14)');gr.addColorStop(1,'rgba(40,0,8,0)')
+ c.fillStyle=gr;c.fillRect(px-hw,py-r*.5,hw*2,r*.4)
+ const B=[px,py+r],R=[px+hw,py-r*.5],L=[px-hw,py-r*.5]
+ const q=.58,Bq=[px,py+r*q],Rq=[px+hw*q,py-r*.5*q],Lq=[px-hw*q,py-r*.5*q]
+ const poly=(pts)=>{c.beginPath();c.moveTo(pts[0][0],pts[0][1]);for(let i=1;i<pts.length;i++)c.lineTo(pts[i][0],pts[i][1]);c.closePath()}
+ // Lower side facets sink into deep crimson toward the point.
+ for(const top of [L,R]){
+  const inner=top===L?Lq:Rq
+  gr=c.createLinearGradient(0,py-r*.5*q,0,py+r)
+  gr.addColorStop(0,'rgba(255,110,100,.18)');gr.addColorStop(.38,'rgba(150,8,22,.16)');gr.addColorStop(.72,'rgba(56,0,10,.42)');gr.addColorStop(1,'rgba(16,0,5,.80)')
+  poly([B,top,inner,Bq]);c.fillStyle=gr;c.fill()
+ }
+ // Top facet catches the overhead light and fades into the table edge.
+ gr=c.createLinearGradient(0,py-r*.5,0,py-r*.5*q)
+ gr.addColorStop(0,'rgba(74,0,10,.62)');gr.addColorStop(.3,'rgba(150,6,22,.3)');gr.addColorStop(.68,'rgba(255,86,78,.13)');gr.addColorStop(1,'rgba(255,138,120,.22)')
+ poly([L,R,Rq,Lq]);c.fillStyle=gr;c.fill()
+ // Raised central table: a clean triangle with a hot core and deep rim.
+ gr=c.createLinearGradient(0,py-r*.5*q,0,py+r*q)
+ gr.addColorStop(0,'#e22a34');gr.addColorStop(.34,'#da1228');gr.addColorStop(.68,'#c2081e');gr.addColorStop(1,'#980418')
+ poly([Bq,Rq,Lq]);c.fillStyle=gr;c.fill()
+ gr=c.createRadialGradient(px,py-r*.06,r*.04,px,py-r*.02,r*.72)
+ gr.addColorStop(0,'rgba(255,86,72,.22)');gr.addColorStop(.48,'rgba(255,36,44,.08)');gr.addColorStop(1,'rgba(120,0,18,0)')
+ poly([Bq,Rq,Lq]);c.fillStyle=gr;c.fill()
+ // Thin bevel lines along the table edges: lit top edge, darker lower edges.
+ c.strokeStyle='rgba(255,202,186,.46)';c.lineWidth=max(.34,r*.05)
+ c.beginPath();c.moveTo(Lq[0],Lq[1]);c.lineTo(Rq[0],Rq[1]);c.stroke()
+ c.strokeStyle='rgba(58,0,12,.66)';c.lineWidth=max(.4,r*.065)
+ c.beginPath();c.moveTo(Lq[0],Lq[1]);c.lineTo(Bq[0],Bq[1]);c.lineTo(Rq[0],Rq[1]);c.stroke()
+ // Facet seams between the table and the outer rim, mirrored left and right.
+ c.strokeStyle='rgba(52,0,12,.62)';c.lineWidth=max(.36,r*.06)
+ c.beginPath();c.moveTo(L[0],L[1]);c.lineTo(Lq[0],Lq[1]);c.moveTo(R[0],R[1]);c.lineTo(Rq[0],Rq[1]);c.stroke()
+ c.beginPath();c.moveTo(B[0],B[1]);c.lineTo(Bq[0],Bq[1]);c.stroke()
+ // Inner cut bevel just inside the outer edge: lit crown, dark lower point.
+ const s=.9,B9=[px,py+r*s],R9=[px+hw*s,py-r*.5*s],L9=[px-hw*s,py-r*.5*s]
+ gr=c.createLinearGradient(0,py-r*.5*s,0,py+r*s)
+ gr.addColorStop(0,'rgba(255,210,194,.34)');gr.addColorStop(.3,'rgba(255,132,122,.08)');gr.addColorStop(.56,'rgba(52,0,11,.22)');gr.addColorStop(1,'rgba(22,0,6,.66)')
+ c.strokeStyle=gr;c.lineWidth=max(.52,r*.115);c.lineJoin='round'
+ c.beginPath();c.moveTo(L9[0],L9[1]);c.lineTo(R9[0],R9[1]);c.lineTo(B9[0],B9[1]);c.closePath();c.stroke()
+ // Two faint gem inclusion lines add internal depth, mirrored left/right.
+ c.save();c.globalAlpha=.16;c.strokeStyle='#4a0010';c.lineWidth=max(.26,r*.035)
+ c.beginPath();c.moveTo(px-hw*.62,py-r*.22);c.lineTo(px-hw*.34,py+r*.36);c.moveTo(px+hw*.62,py-r*.22);c.lineTo(px+hw*.34,py+r*.36);c.stroke();c.restore()
+ // Fine dark wall just inside the rim gives the stone real thickness.
+ c.strokeStyle='rgba(58,0,11,.7)';c.lineWidth=max(.4,r*.06)
+ c.beginPath();c.moveTo(px-hw*.975,py-r*.487);c.lineTo(px+hw*.975,py-r*.487);c.lineTo(px,py+r*.975);c.closePath();c.stroke()
+ c.restore()
+ // Clean dark red edge on top.
+ tri();c.strokeStyle='rgba(64,2,12,.96)';c.lineWidth=1.35;c.stroke()
+ c.restore()
+}
+/* Spinning pupil collar: eight ember arcs with a hot leading tip and eight
+   short ticks, rotating clockwise as one piece inside the black pupil field.
+   The iris, spokes, pupil, limbus and socket stay still. Rotation comes from
+   the same clock as the glyph scroll, so pause, blink and glitch stay in sync. */
+function drawPupilRing(c,ix,iy,clock){
+ const R=PUPIL_RING_R,rot=(clock*PUPIL_RING_SPIN)%(TAU/8)
+ c.save();c.translate(ix,iy);c.rotate(rot)
+ c.lineCap='butt';c.lineJoin='round'
+ // Recessed seat keeps the moving collar inside a clean dark channel.
+ c.strokeStyle='rgba(6,2,6,.96)';c.lineWidth=4.15
+ c.beginPath();c.arc(0,0,R,0,TAU);c.stroke()
+ // Radial metal gradient across the band: dark rim, ember core, dark rim.
+ const metal=c.createRadialGradient(0,0,R-1.45,0,0,R+1.45)
+ metal.addColorStop(0,'#3a070f');metal.addColorStop(.18,'#961624');metal.addColorStop(.4,'#d22a34');metal.addColorStop(.58,'#f04a38');metal.addColorStop(.74,'#ff8058');metal.addColorStop(.88,'#b0202c');metal.addColorStop(1,'#30060e')
+ // Eight equal arcs, 45 degrees apart, each with a bright leading tip.
+ const SPAN=.255
+ for(let k=0;k<8;k++){
+  const a=k*TAU/8,a0=a-SPAN+.025,a1=a+SPAN-.025
+  c.strokeStyle='rgba(18,3,9,.98)';c.lineWidth=3.4
+  c.beginPath();c.arc(0,0,R,a0-.012,a1+.012);c.stroke()
+  c.strokeStyle=metal;c.lineWidth=2.6
+  c.beginPath();c.arc(0,0,R,a0,a1);c.stroke()
+  // Fine inner and outer bevels keep the arcs crisp at 4K.
+  c.strokeStyle='rgba(255,134,96,.46)';c.lineWidth=.36
+  c.beginPath();c.arc(0,0,R-.84,a0+.03,a1-.10);c.stroke()
+  c.strokeStyle='rgba(42,6,14,.74)';c.lineWidth=.44
+  c.beginPath();c.arc(0,0,R+.88,a0+.02,a1-.02);c.stroke()
+  // Hot leading tip and darker tail give the spin a clear direction.
+  c.strokeStyle='rgba(72,8,18,.86)';c.lineWidth=2.6
+  c.beginPath();c.arc(0,0,R,a0,a0+.055);c.stroke()
+  c.strokeStyle='rgba(255,128,88,.92)';c.lineWidth=1.55
+  c.beginPath();c.arc(0,0,R,a1-.085,a1-.006);c.stroke()
+ }
+ // Eight short ember ticks sit in the gaps as motion readouts.
+ for(let k=0;k<8;k++){
+  const b=k*TAU/8+TAU/16,cb=cos(b),sb=sin(b),r0=R-1.35,r1=R+1.2
+  c.strokeStyle='rgba(16,3,9,.96)';c.lineWidth=2.55
+  c.beginPath();c.moveTo(cb*(r0-.25),sb*(r0-.25));c.lineTo(cb*(r1+.25),sb*(r1+.25));c.stroke()
+  c.strokeStyle='rgba(214,52,50,.98)';c.lineWidth=1.72
+  c.beginPath();c.moveTo(cb*r0,sb*r0);c.lineTo(cb*r1,sb*r1);c.stroke()
+  c.strokeStyle='rgba(255,124,88,.94)';c.lineWidth=.66
+  c.beginPath();c.moveTo(cb*(r0+.26),sb*(r0+.26));c.lineTo(cb*(r1-.2),sb*(r1-.2));c.stroke()
+ }
+ c.restore()
+}
+/* White data dots travel along the black outer circuit ring. Two streams run
+   in opposite directions, each repeated on all eight sectors so the ring keeps
+   its eight-way balance while packets pass the vias. */
+const irisStreams=[
+ {dir:1,speed:.047,phase:.06,r:1.02,alpha:1,tail:[[1.12,.52,.58],[2.05,.31,.32]]},
+ {dir:-1,speed:.031,phase:.42,r:.74,alpha:.96,tail:[[.92,.38,.46]]}
+]
+function drawIrisData(c,ix,iy,clock){
+ const total=irisCircuitCurve().total
+ const streams=irisStreams
+ c.save();c.translate(ix,iy)
+ for(const s of streams){
+  for(let k=0;k<8;k++){
+   const base=s.phase+k/8+s.dir*s.speed*clock
+   for(let j=s.tail.length-1;j>=0;j--){
+    const [d,rr,aa]=s.tail[j],p=irisCircuitAt(base-s.dir*d/total)
+    c.fillStyle='rgba(255,248,240,'+(aa*s.alpha).toFixed(3)+')'
+    c.beginPath();c.arc(p[0],p[1],rr,0,TAU);c.fill()
+   }
+   const p=irisCircuitAt(base)
+   c.fillStyle='rgba(255,255,255,'+s.alpha.toFixed(3)+')'
+   c.beginPath();c.arc(p[0],p[1],s.r,0,TAU);c.fill()
+  }
+ }
+ c.restore()
+}
+// Cache the static optical stack. The travelling shadow, ceramic socket,
+// ruby and rotor all use the same art-pixel density as the tissue.
+const seat=surface(ceil(104*AS),ceil(104*AS)),socketOpen=surface(ARTW,ARTH)
+const jewel=surface(ceil(55*AS*1.5),ceil(55*AS*1.5)),rotor=surface(ceil(45*AS*1.4),ceil(45*AS*1.4))
+const openPath=eyePath(1)
+function bakeOptics(){
+ const c=seat.getContext('2d'),mid=seat.width*.5
+ c.setTransform(AS,0,0,AS,mid,mid)
+ for(const [r0,r1,stops] of [
+  [IRIS_R-1,IRIS_R+12,[[0,.42],[.3,.26],[.6,.11],[1,0]]],
+  [IRIS_R-2,IRIS_R+5.8,[[0,0],[.25,.69],[.5,.29],[.76,.08],[1,0]]]
+ ]){
+  const sh=c.createRadialGradient(0,0,r0,0,0,r1)
+  for(const [p,a] of stops)sh.addColorStop(p,'rgba(17,4,10,'+a+')')
+  c.fillStyle=sh;c.fillRect(-52,-52,104,104)
+ }
+ const s=scleraCv.getContext('2d')
+ s.save();s.setTransform(1,0,0,1,0,0);s.drawImage(shadeCv,0,0);s.restore()
+ const so=socketOpen.getContext('2d')
+ so.setTransform(AS,0,0,AS,0,0);drawSocket(so,1)
+ const j=jewel.getContext('2d'),r=rotor.getContext('2d')
+ j.setTransform(jewel.width/55,0,0,jewel.height/55,jewel.width*.5,jewel.height*.5)
+ drawPupil(j,0,0,27)
+ r.setTransform(rotor.width/45,0,0,rotor.width/45,rotor.width*.5,rotor.height*.5)
+ drawPupilRing(r,0,0,0)
+}
+function blitCentered(c,cv,x,y,width){
+ c.drawImage(cv,x-width*.5,y-width*.5,width,width)
+}
+function drawEye(c,open,gx,gy,clock){
+ const path=open===1?openPath:eyePath(open)
+ if(open>0){
+  const ix=EX+gx,iy=EY+gy,span=IRIS_PX/AS
+  const surge=state.surge,tension=1-.034*state.alert*(1-surge)+.137*surge
+  c.save();c.clip(path)
+  c.drawImage(scleraCv,0,0,LW,LH)
+  blitCentered(c,seat,ix,iy+.36,104)
+  blitCentered(c,stroma,ix,iy,span*tension)
+  blitCentered(c,irisCv,ix,iy,span)
+  drawIrisData(c,ix,iy,clock)
+  if(surge>0){
+   // The pupil field overtakes the very inner ends of the spokes.
+   c.fillStyle='#000';c.beginPath();c.arc(ix,iy,21.76*tension,0,TAU);c.fill()
+  }
+  c.save();c.translate(ix,iy);c.rotate(clock*PUPIL_RING_SPIN)
+  blitCentered(c,rotor,0,0,45*(1+.169*surge-.022*state.alert*(1-surge)));c.restore()
+  const parallax=.14*(1-surge)
+  blitCentered(c,jewel,ix+gx*parallax,iy+gy*parallax,55*state.pupil/27)
+  blitCentered(c,dome,ix,iy,span)
+  // No part of the optical stack bypasses this aperture. The penumbra
+  // moves down with the top rail, across the circuit and pupil too.
+  c.lineJoin='round'
+  c.strokeStyle='rgba(14,4,10,.22)';c.lineWidth=6;c.stroke(path)
+  c.strokeStyle='rgba(8,3,6,.48)';c.lineWidth=3;c.stroke(path)
+  if(open<1){
+   c.strokeStyle='rgba(12,3,6,.38)';c.lineWidth=10
+   c.stroke(lidRim(open,1.2,-1,1,true))
+   c.globalAlpha=1-smooth(.015,.15,open)
+   c.fillStyle='#000';c.fill(path)
+  }
+  c.restore()
+ }
+ c.save();c.lineJoin='round'
+ c.strokeStyle='#060205';c.lineWidth=1.9;c.stroke(path)
+ c.restore()
+ if(open===1)c.drawImage(socketOpen,0,0,LW,LH)
+ else drawSocket(c,open)
+}
+
+
+function drawArt(clock,open){
+ art.setTransform(1,0,0,1,0,0)
+ art.globalAlpha=1;art.globalCompositeOperation='source-over';art.imageSmoothingEnabled=true
+ art.fillStyle='#000';art.fillRect(0,0,ARTW,ARTH)
+ art.setTransform(AS,0,0,AS,0,0)
+ drawNetwork(art,clock)
+ drawEye(art,open,state.gx,state.gy,clock)
+}
+
+/* 60 fps 2D fallback, also selected with #canvas. It scrolls the same glyph columns. */
+let fg2d=null,stripCv=null,maskCv=null,maskCtx=null,shiftCv=null,shiftCtx=null
+// The 2D mask also contains black glyphs in the empty console. Cut
+// those out to keep them from punching holes in the terminal below.
+const outsideEye=new Path2D()
+outsideEye.rect(CON_X0,CON_Y0,CON_X1-CON_X0,CON_Y1-CON_Y0)
+outsideEye.moveTo(HALO_X+HALO_RX,HALO_Y)
+outsideEye.ellipse(HALO_X,HALO_Y,HALO_RX,HALO_RY,0,0,TAU)
+function buildFallback(){
+ const cw=fg.width/COLS,ch=fg.height/ROWS
+ stripCv=surface(fg.width,fg.height)
+ const sg=stripCv.getContext('2d')
+ sg.clearRect(0,0,fg.width,fg.height)
+ sg.fillStyle='#fff';sg.textAlign='center';sg.textBaseline='alphabetic'
+ sg.font='bold '+round(cw*1.125)+'px Consolas,"Courier New",monospace'
+ const m=sg.measureText('M'),cy=ch/2+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2
+ for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++)sg.fillText(GLYPHS[glyphIndex(c,r)],(c+.5)*cw,r*ch+cy)
+ maskCv=surface(fg.width,fg.height)
+ maskCtx=maskCv.getContext('2d')
+ shiftCv=shiftCtx=null
+}
+function renderScrollMask(time){
+ const W=fg.width,H=fg.height,cw=W/COLS,ch=H/ROWS,g=maskCtx
+ g.globalCompositeOperation='source-over';g.clearRect(0,0,W,H)
+ for(let c=0;c<COLS;c++){
+  const p=colParams[c],s=((time*p.speed+p.phase)%ROWS+ROWS)%ROWS,shift=s*ch
+  const start=p.dir<0?shift:(H-shift)%H
+  const x=c*cw,h1=H-start
+  g.drawImage(stripCv,x,start,cw,h1,x,0,cw,h1)
+  if(start>.001)g.drawImage(stripCv,x,0,cw,start,x,h1,cw,start)
+ }
+}
+function draw2D(time,glitch){
+ renderScrollMask(time)
+ const W=fg.width,H=fg.height
+ fg2d.globalCompositeOperation='source-over';fg2d.globalAlpha=1
+ fg2d.clearRect(0,0,W,H)
+ fg2d.imageSmoothingEnabled=true;fg2d.imageSmoothingQuality='high'
+ fg2d.drawImage(artCanvas,0,0,W,H)
+ fg2d.globalCompositeOperation='lighter';fg2d.globalAlpha=.34
+ fg2d.drawImage(artCanvas,0,0,W,H)
+ fg2d.globalAlpha=1;fg2d.globalCompositeOperation='destination-in'
+ fg2d.drawImage(maskCv,0,0)
+ fg2d.globalCompositeOperation='source-over'
+ fg2d.save();fg2d.scale(W/LW,H/LH)
+ fg2d.globalCompositeOperation='destination-out'
+ fg2d.fillStyle='#000';fg2d.fill(outsideEye,'evenodd');fg2d.restore()
+ if(glitch&&glitch.g>.02){
+  if(!shiftCtx){shiftCv=surface(W,H);shiftCtx=shiftCv.getContext('2d')}
+  const g=glitch.g,f=glitch.f,sy=H/ROWS,px0=W*19/200,pw=W*(181-19)/200
+  const r0=ceil(ROWS*10/125),r1=floor(ROWS*115/125)
+  shiftCtx.setTransform(1,0,0,1,0,0);shiftCtx.globalCompositeOperation='source-over';shiftCtx.globalAlpha=1
+  shiftCtx.clearRect(0,0,W,H);shiftCtx.drawImage(fg,0,0)
+  for(let r=r0;r<r1;r+=2){
+   const band=floor(r/2)
+   if(hash(band+1.3,f*2.71)>0.08+0.34*g)continue
+   let mag=(hash(band*1.7+4.1,f*3.19+2.0)-.5)*2
+   if(hash(band*.7+9.2,f*1.93)<.16*g)mag*=2.1
+   const dx=mag*.10*g*W,bh=min(2,r1-r)*sy,y=r*sy
+   const sdx=clamp(px0-dx,0,W-pw)
+   fg2d.save();fg2d.beginPath();fg2d.rect(px0,y,pw,bh);fg2d.clip()
+   fg2d.clearRect(px0,y,pw,bh)
+   if(hash(band*2.3+7.0,f*4.3)<.07*g){
+    const dy=round((hash(band+0.5,f*5.1)-.5)*1.8)*sy
+    const sdy=clamp(y-dy,0,H-bh)
+    fg2d.drawImage(shiftCv,sdx,sdy,pw,bh,px0,y,pw,bh)
+   }else fg2d.drawImage(shiftCv,sdx,y,pw,bh,px0,y,pw,bh)
+   fg2d.restore()
+  }
+  const drops=floor(g*9)
+  for(let k=0;k<drops;k++){
+   const cx=px0+hash(f*2.1+k*5.3,3.3)*(pw-1),cy=r0*sy+hash(f*3.7+k*1.9,6.6)*(r1-r0)*sy
+   const cw=W/COLS*(1+floor(hash(f*1.3+k*2.7,8.4)*4)),chh=sy*(1+floor(hash(f*4.1+k*0.7,9.9)*2))
+   fg2d.clearRect(cx,cy,min(cw,px0+pw-cx),min(chh,r1*sy-cy))
+  }
+ }
+}
+
+const state={clock:0,gx:0,gy:0,tx:0,ty:0,alert:0,pupil:PUPIL_BASE,blinkStart:-1,blinkDur:.24,nextBlink:3.8,surge:0}
+let builtW=0,builtH=0
+function build(){
+ const dpr=window.devicePixelRatio||1
+ const cw=fg.clientWidth||innerWidth
+ // 4K mode always backs the full 16:10 4K frame at 3840 x 2400 and lets CSS scale it
+ // to the screen. Smaller displays follow the window size, capped at 3840 wide.
+ const raw=HI_RES?16:max(.5,min(3840/COLS,cw*dpr/COLS))
+ const w=round(COLS*raw),h=round(ROWS*raw)
+ if(w===builtW&&h===builtH)return
+ builtW=w;builtH=h
+ fg.width=w;fg.height=h
+ fxCv.width=min(2240,w);fxCv.height=min(1400,h)
+ chromeCache.length=0;breach.stamp=-1
+ termResize(w,h)
+ if(renderer)renderer.setCell(max(8,round(w/COLS)))
+ else{fg2d=fg.getContext('2d',{alpha:true});buildFallback()}
+}
+
+const step=1000/60
+let due=0,raf=0,last=0
+let pointerNx=0,pointerNy=0,seen=false
+let lastMove=performance.now(),nextIdle=lastMove+4200,movingUntil=0
+let lost=false,stopped=false,hidden=false,away=false
+function wake(){if(!stopped&&!raf)raf=requestAnimationFrame(update)}
+function startBlink(dur=random(.27,.335)){state.blinkDur=dur;state.blinkStart=state.clock}
+// One bounded sequence on the existing animation clock. No DOM windows,
+// pointer capture, secondary renderer or timer chain. A click mid-blink
+// queues the event until the aperture has naturally reopened.
+const breach={start:-1,ready:0,t:0,f:0,g:0,queued:false,dirty:false,stamp:-1}
+const DURATION=1.85
+function requestBreach(){
+ if(breach.start>=0||breach.queued||state.clock<breach.ready)return
+ if(state.blinkStart>=0){breach.queued=true;return}
+ breach.start=state.clock;breach.ready=state.clock+DURATION+.68
+ state.nextBlink=max(state.nextBlink,breach.ready+.45)
+}
+function clearBreach(reset=false){
+ if(breach.dirty)fxCtx.clearRect(0,0,fxCv.width,fxCv.height)
+ breach.start=-1;breach.queued=false;breach.dirty=false;breach.stamp=-1
+ breach.t=breach.g=state.surge=0
+ if(reset)breach.ready=0
+}
+function signal(){
+ if(breach.queued&&state.blinkStart<0){breach.queued=false;requestBreach()}
+ if(breach.start<0)return null
+ const t=state.clock-breach.start
+ if(t>=DURATION){clearBreach();return null}
+ breach.t=t;breach.f=floor(t*23)
+ state.surge=smooth(0,.145,t)*(1-.10*smooth(.16,.34,t))*(1-smooth(1.43,1.84,t))
+ breach.g=.72*smooth(.085,.156,t)*(1-smooth(.18,.41,t))+
+          .64*smooth(1.31,1.48,t)*(1-smooth(1.49,1.735,t))
+ return breach
+}
+// Positions are in the original logical art space. Overlap the side
+// terminals in pairs, leaving an unobstructed view of the main pupil.
+const replicas=[
+ [20,13,48,.24,'01'],[125,77,52,.34,'02'],[136,17,41,.43,'03'],
+ [24,78,47,.55,'04'],[10,43,39,.67,'05'],[148,45,43,.77,'06'],
+ [43,20,33,.89,'07'],[104,85,39,.98,'08']
+]
+let feed=null,feedCtx=null,stencil=null,chromeCache=[]
+function prepareFeed(){
+ if(feed)return
+ // Make one cached strip of real glyphs for the small displays. At this
+ // scale downsampling the full 4K glyph grid directly causes moire.
+ const cell=8,w=88*cell,h=46*cell
+ feed=surface(w,h);feedCtx=feed.getContext('2d')
+ stencil=surface(w,2*h)
+ const atlas=makeGlyphAtlas(cell),c=stencil.getContext('2d')
+ for(let y=0;y<h;y+=cell)for(let x=0;x<w;x+=cell){
+  c.drawImage(atlas,glyphIndex(x/cell,y/cell)*cell,0,cell,cell,x,y,cell,cell)
+ }
+ c.drawImage(stencil,0,0,w,h,0,h,w,h)
+}
+function buildFrame(index){
+ const item=replicas[index],w=round(item[2]*fxCv.width/LW),h=max(1,round(.725*w))
+ const cv=surface(w,h),c=cv.getContext('2d')
+ c.scale(w/400,h/290)
+ const box=(x,y,W,H,color)=>{c.fillStyle=color;c.fillRect(x,y,W,H)}
+ const edge=(x,y,W,H,raised)=>{
+  box(x,y,W,H,raised?'#241e22':'#fbefe3')
+  box(x,y,W-2,H-2,raised?'#fff4e7':'#494246')
+  box(x+2,y+2,W-6,H-6,raised?'#827b7a':'#201e24')
+  box(x+2,y+2,W-8,H-8,'#c6bfbb')
+ }
+ edge(0,0,400,290,true)
+ const title=c.createLinearGradient(6,0,392,0)
+ title.addColorStop(0,'#58051b');title.addColorStop(1,'#aa1b31')
+ box(6,6,386,28,title)
+ box(11,11,21,17,'#eee7d9');box(13,14,17,12,'#140a12')
+ c.textBaseline='alphabetic';c.textAlign='left'
+ c.font='bold 13px Consolas,monospace';c.fillStyle='#ff7982';c.fillText('>_',14,24)
+ c.font='bold 18px "Courier New",monospace';c.fillStyle='#fff6e7'
+ c.fillText('IRIS.EXE  -  COM'+item[4],39,26)
+ for(let k=0;k<3;k++)edge(314+k*25,9,23,22,true)
+ box(318,23,10,3,'#1d1618');box(343,13,12,12,'#1d1618');box(345,17,8,6,'#c6bfbb')
+ c.strokeStyle='#201919';c.lineWidth=2.4;c.beginPath()
+ c.moveTo(369,14);c.lineTo(379,24);c.moveTo(379,14);c.lineTo(369,24);c.stroke()
+ edge(6,38,387,245,false);box(9,41,380,238,'#030002')
+ c.font='bold 16px Consolas,"Courier New",monospace'
+ c.fillStyle='#ff7683';c.fillText('A:\\> IRIS /MIRROR /NODE:'+item[4],16,59)
+ c.fillStyle='#e6c5b3';c.fillText('LINK OPEN',16,272)
+ c.fillStyle='#fa445d';c.fillText('[ CONTAINMENT BREACH ]',187,272)
+ for(const x of [17,380])for(const y of [68,249]){
+  box(x,y,x<200?10:-10,2,'#ae3546');box(x,y,2,y<100?10:-10,'#ae3546')
+ }
+ return cv
+}
+function drawBreach(b){
+ if(!b)return
+ const frame=floor(b.t*30)
+ if(frame===b.stamp)return
+ breach.stamp=frame
+ const g=fxCtx,W=fxCv.width,H=fxCv.height,sx=W/LW,sy=H/LH,t=b.t
+ if(b.dirty)g.clearRect(0,0,W,H)
+ b.dirty=false
+ if(t<.085||t>=1.74)return
+ b.dirty=true
+ g.save();g.scale(sx,sy)
+ if(b.g>.005){
+  g.save();g.beginPath();g.rect(16.6,10,166.8,105);g.clip()
+  g.globalAlpha=b.g
+  g.fillStyle='rgba(0,0,0,.47)'
+  for(let y=10;y<115;y+=.65)g.fillRect(16,y,168,.24)
+  const roll=10+105*((t*3.2)%1)
+  g.fillStyle='rgba(233,64,73,.19)';g.fillRect(16,roll,168,2.2)
+  g.fillStyle='#ed9c95';g.fillRect(16,roll,168,.14)
+  g.font='bold 2.1px Consolas, monospace'
+  const noise=['0xFF 7F 00 C4','IRQ#13 %#@','B4D:0000','//X0FA%#?','3A F1 4E FF','ERR_0E_']
+  for(let k=0;k<16;k++){
+   const y=12+hash(b.f,k,2)*101,x=17+hash(k,b.f,5)*148
+   g.fillStyle='#160007';g.fillRect(x-1,y-2,8+18*hash(b.f,k,3),2.4)
+   g.fillStyle=k%3?'#ff3c56':'#ffdac4'
+   g.fillText(noise[(k+b.f)%noise.length],x,y)
+   g.fillRect(x-4,y+.32,12+22*hash(k,b.f),.16)
+  }
+  g.restore()
+ }
+ if(t>=.24&&t<1.64){
+  prepareFeed()
+  // Reuse the live pre-upload art instead of crossing back from WebGL
+  // to 2D. One shared crop and glyph mask feed every terminal.
+  const q=feedCtx
+  q.globalCompositeOperation='source-over'
+  q.drawImage(artCanvas,28*AS,23*AS,144*AS,76*AS,0,0,feed.width,feed.height)
+  q.globalCompositeOperation='lighter';q.globalAlpha=.52
+  q.drawImage(artCanvas,28*AS,23*AS,144*AS,76*AS,0,0,feed.width,feed.height)
+  q.globalAlpha=1;q.globalCompositeOperation='destination-in'
+  q.drawImage(stencil,0,-floor(state.clock*30)%feed.height)
+  for(let i=0;i<replicas.length;i++){
+   const [x,y,w,birth]=replicas[i],h=w*.725
+   if(t<birth)continue
+   const loss=t-1.32-(i%3)*.036
+   const sx1=1-smooth(.144,.239,loss),sy1=smooth(0,.078,t-birth)*(1-smooth(0,.148,loss))
+   if(sx1<=0)continue
+   const dx=loss>0?(hash(i,b.f)-.5)*2.6:0
+   g.save();g.translate(x+w/2+dx,y+h/2);g.scale(sx1,1)
+   if(sy1>.045){
+    g.scale(1,sy1)
+    g.fillStyle='rgba(0,0,0,.74)';g.fillRect(-w/2+.66,-h/2+.9,w,h)
+    const plate=chromeCache[i]||(chromeCache[i]=buildFrame(i))
+    g.drawImage(plate,-w/2,-h/2,w,h)
+    g.drawImage(feed,-w*.422,-h/2+w*.172,w*.844,w*.445)
+    if((floor(t*5)+i)%2){g.fillStyle='#fa6a78';g.fillRect(-w*.25,w*.285,w*.018,w*.032)}
+   }
+   if(loss>.06||sy1<.18){
+    g.fillStyle='#bf203a';g.fillRect(-w*.5,-.28,w,.56)
+    g.fillStyle='#ffd1bc';g.fillRect(-w*.44,-.10,w*.88,.2)
+   }
+   g.restore()
+  }
+ }
+ g.restore()
+}
+
+
+function update(now){
+ raf=0
+ if(stopped)return
+ wake()
+ if(now+.8<due)return
+ if(!due||now-due>step)due=now
+ due+=step
+ const dt=last?clamp(now-last,0,250):step
+ last=now
+ state.clock+=dt/1000
+ if(now>=nextIdle){
+  const home=Math.random()<.32
+  state.tx=home?0:random(-.94,.94)
+  state.ty=home?0:random(-.9,.9)
+  nextIdle=now+random(1250,3100)
+ }
+ const tau=now-lastMove>=5200?105:78,k=1-exp(-dt/tau)
+ state.gx+=(state.tx*GAZE_X-state.gx)*k
+ state.gy+=(state.ty*GAZE_Y-state.gy)*k
+ // The pupil shrinks while the mouse moves and returns to full size after it stops.
+ const alertTarget=now<movingUntil?1:0
+ state.alert+=(alertTarget-state.alert)*(1-exp(-dt/(alertTarget?55:230)))
+ const normal=PUPIL_BASE-(PUPIL_BASE-PUPIL_MIN)*state.alert
+ let open=1
+ if(state.blinkStart>=0){
+  const p=(state.clock-state.blinkStart)/state.blinkDur
+  if(p>=1){state.blinkStart=-1;state.nextBlink=state.clock+random(3.6,7.2)}
+  else open=p<.32?1-smooth(0,.32,p):smooth(.445,1,p)
+ }else if(breach.start<0&&state.clock>=state.nextBlink)startBlink()
+ const glitch=signal()
+ state.pupil=normal+(25.9-normal)*state.surge
+ drawArt(state.clock,open)
+ if(renderer)renderer.draw(state.clock,glitch?glitch.g:0,glitch?glitch.f:0);else draw2D(state.clock,glitch)
+ drawBreach(glitch)
+ updateTerminal(dt/1000)
+}
+function sync(){
+ const pause=lost||hidden||document.hidden||away
+ if(stopped===pause)return
+ stopped=pause
+ if(stopped){
+  seen=false;state.alert=0;state.blinkStart=-1;state.pupil=PUPIL_BASE;clearBreach(true)
+  cancelAnimationFrame(raf);raf=0;due=0;last=0
+ }else{
+  state.nextBlink=state.clock+random(3.2,6.2)
+  nextIdle=performance.now()+5200;lastMove=nextIdle-5200;seen=false;movingUntil=0
+  wake()
+ }
+}
+window.livelyWallpaperPlaybackChanged=data=>{
+ try{hidden=(typeof data==='string'?JSON.parse(data):data).IsPaused===true}catch(err){hidden=false}
+ sync()
+}
+function point(e){
+ if(stopped)return
+ const r=stage.getBoundingClientRect(),w=r.width||innerWidth,h=r.height||innerHeight
+ const nx=clamp((e.clientX-r.left)/w*2-1,-1,1),ny=clamp((e.clientY-r.top)/h*2-1,-1,1)
+ const now=performance.now()
+ if(seen){
+  const d=hypot((nx-pointerNx)*1.6,ny-pointerNy)
+  if(d<.004)return
+  movingUntil=now+120
+ }
+ pointerNx=nx;pointerNy=ny;seen=true
+ state.tx=nx;state.ty=ny
+ lastMove=now;nextIdle=now+5200
+ wake()
+}
+window.addEventListener('mousemove',point,{passive:true})
+window.addEventListener('mousedown',e=>{
+ if(stopped||e.button!==0)return
+ point(e)
+ requestBreach()
+ wake()
+},{passive:true})
+document.addEventListener('visibilitychange',sync)
+window.addEventListener('pagehide',()=>{away=true;sync()})
+window.addEventListener('pageshow',()=>{away=false;sync()})
+let resizeTimer
+window.addEventListener('resize',()=>{seen=false;clearTimeout(resizeTimer);resizeTimer=setTimeout(build,140)})
+
+bakeLayers()
+initTerminal()
+build()
+sync()
+wake()
+</script>
+</body>
+</html>

@@ -1,13 +1,20 @@
 # DinoEye Wallpapers
 
-Interactive ASCII dinosaur-eye wallpapers for Windows and Lively Wallpaper.
+Interactive ASCII eye wallpapers for Windows and Lively Wallpaper.
 
 | Edition | Style | Download |
 | --- | --- | --- |
+| MechaEyeRed 1.0 | Crimson and pearl cybernetic ASCII eye, WebGL2, click-triggered containment breach | [MechaEyeRed.zip](releases/MechaEyeRed.zip) |
 | Red Iris Raptor Native v0.2.1 | Red and silver, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/Red-Iris-Raptor-DX12-InputFix.zip) |
 | DinoEye Amber Native v0.2.1 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/DinoEye-Amber-DX12-InputFix.zip) |
 | CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
 | ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [ColoredDinoEye.zip](releases/ColoredDinoEye.zip) |
+
+## MechaEyeRed
+
+A procedural crimson and pearl cybernetic eye with live cursor tracking, idle gaze, natural blinking and a bounded click-triggered containment breach. Eight simulated CRT terminal windows appear and vanish inside the wallpaper; no actual desktop windows are created. The HTML edition targets 60 FPS with 3840 x 2400 output and a Canvas 2D fallback. [Source and installation](editions/MechaEyeRed).
+
+![MechaEyeRed still preview](editions/MechaEyeRed/thumbnail.jpg)
 
 ## Animated previews
 
