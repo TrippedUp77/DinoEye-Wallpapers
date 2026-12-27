@@ -14,7 +14,9 @@ Interactive ASCII eye wallpapers for Windows and Lively Wallpaper.
 
 A procedural crimson and pearl cybernetic eye with live cursor tracking, idle gaze, natural blinking and a bounded click-triggered containment breach. Eight simulated CRT terminal windows appear and vanish inside the wallpaper; no actual desktop windows are created. The HTML edition targets 60 FPS with 3840 x 2400 output and a Canvas 2D fallback. [Source and installation](editions/MechaEyeRed).
 
-![MechaEyeRed still preview](editions/MechaEyeRed/thumbnail.jpg)
+![MechaEyeRed animated preview](editions/MechaEyeRed/MechaEyeRed-preview.gif)
+
+5.5-second animation preview captured from the shipped Canvas 2D fallback at 800 x 500. [Full-resolution still](editions/MechaEyeRed/thumbnail.jpg).
 
 ## Animated previews
 
