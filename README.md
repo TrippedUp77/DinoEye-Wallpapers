@@ -4,7 +4,6 @@ Interactive ASCII eye wallpapers for Windows and Lively Wallpaper.
 
 | Edition | Style | Download |
 | --- | --- | --- |
-| MechaEyeRed 1.0 | Crimson and pearl cybernetic ASCII eye, WebGL2, click-triggered containment breach | [MechaEyeRed.zip](releases/MechaEyeRed.zip) |
 | Red Iris Raptor Native v0.2.1 | Red and silver, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/Red-Iris-Raptor-DX12-InputFix.zip) |
 | DinoEye Amber Native v0.2.1 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/DinoEye-Amber-DX12-InputFix.zip) |
 | CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
@@ -12,11 +11,7 @@ Interactive ASCII eye wallpapers for Windows and Lively Wallpaper.
 
 ## MechaEyeRed
 
-A procedural crimson and pearl cybernetic eye with live cursor tracking, idle gaze, natural blinking and a bounded click-triggered containment breach. Eight simulated CRT terminal windows appear and vanish inside the wallpaper; no actual desktop windows are created. The HTML edition targets 60 FPS with 3840 x 2400 output and a Canvas 2D fallback. [Source and installation](editions/MechaEyeRed).
-
-![MechaEyeRed animated preview](editions/MechaEyeRed/MechaEyeRed-preview.gif)
-
-5.5-second animation preview captured from the shipped Canvas 2D fallback at 800 x 500. [Full-resolution still](editions/MechaEyeRed/thumbnail.jpg).
+MechaEyeRed is now an independent project. Visit its [dedicated repository](https://github.com/TrippedUp77/MechaEyeRed) for source, animated preview, and [downloads](https://github.com/TrippedUp77/MechaEyeRed/releases/tag/MechaEyeRed-v1.0). The original release and links remain available for historical compatibility.
 
 ## Animated previews
 
