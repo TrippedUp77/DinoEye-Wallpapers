@@ -1,5 +1,7 @@
 # MechaEyeRed 1.0
 
+**Moved:** [MechaEyeRed's dedicated repository](https://github.com/TrippedUp77/MechaEyeRed). This copy is retained for historical compatibility.
+
 A standalone procedural HTML/WebGL2 wallpaper for Lively Wallpaper and Smiley.exe. Crimson circuitry, pearl sclera, radial iris fibres and a faceted ruby triangle pupil are rendered through real ASCII glyphs. The containment-breach effect dilates the pupil, spawns eight simulated CRT terminals and returns cleanly to the original composition. Includes cursor tracking, blinks, idle gaze, a 60 FPS target, WebGL2 and Canvas 2D fallback, and a 3840 x 2400 output mode.
 
 ## Animation preview
