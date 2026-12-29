@@ -1,0 +1,6 @@
+Package {
+ name: "proof"
+ version: "0.1.0"
+ entry: "proof.main"
+ ffi: Ffi { symbols: ["win_*", "gl*", "SwapBuffers"] }
+}

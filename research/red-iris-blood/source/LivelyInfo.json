@@ -1,0 +1,13 @@
+{
+  "AppVersion": "2.2.1.0",
+  "Title": "Red Iris Raptor - Blood Experiment",
+  "Desc": "Red and silver ASCII raptor. Move to narrow the pupil, click to send a shockwave.",
+  "Author": "TrippedUp77",
+  "License": "MIT",
+  "Type": 0,
+  "FileName": "BloodRaptor.exe",
+  "IsAbsolutePath": false,
+  "Thumbnail": "thumbnail.jpg",
+  "Arguments": ""
+}
+

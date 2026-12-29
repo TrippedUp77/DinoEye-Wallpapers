@@ -1,0 +1,6 @@
+Package {
+    name: "raptor"
+    version: "0.1.0"
+    entry: "raptor.main"
+    ffi: Ffi { symbols: ["win_*","gl*","SwapBuffers","sin","cos","sqrt","exp","pow","floor"] }
+}

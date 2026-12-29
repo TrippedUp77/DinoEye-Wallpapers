@@ -1,0 +1,21 @@
+namespace proof
+priv extern service Native {
+    fn context() -> u64 = "win_context"
+    fn color(r:f32,g:f32,b:f32,a:f32) = "glClearColor"
+    fn clear(mask:u32) = "glClear"
+    fn read(x:i32,y:i32,w:i32,h:i32,fmt:u32,ty:u32,mut pixel:u32) = "glReadPixels"
+    fn swap(dc:u64) -> i32 = "SwapBuffers"
+}
+pub fn main() -> u8 {
+    provide { Native } {
+        let dc = Native.context()
+        if dc == 0 { return 2 }
+        Native.color(1.0,0.0,0.0,1.0)
+        Native.clear(16384)
+        let pixel:u32 = 0
+        Native.read(0,0,1,1,6408,5121,mut pixel)
+        if Native.swap(dc) == 0 { return 3 }
+        if pixel % 16777216 != 255 { return 4 }
+        0
+    }
+}

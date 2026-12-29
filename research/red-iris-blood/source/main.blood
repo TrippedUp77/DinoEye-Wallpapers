@@ -1,0 +1,296 @@
+namespace raptor
+
+priv extern service Api {
+    fn window() -> u64 = "win_open"
+    fn dc() -> u64 = "win_dc"
+    fn close() = "win_close"
+    fn now() -> f64 = "win_now"
+    fn next(due:f64,mut w:i32,mut h:i32,mut x:i32,mut y:i32) -> i32 = "win_next"
+    fn trace(dt:f64,w:i32,h:i32,t:f64,x:f64,y:f64,o:f64,r:f64,e:f64) = "win_trace"
+    fn asset(index:i32) -> u64 = "win_asset"
+    fn swap(dc:u64) -> i32 = "SwapBuffers"
+    fn interval(n:i32) -> i32 = "win_wglSwapIntervalEXT"
+    fn create() -> u32 = "win_glCreateProgram"
+    fn shader(kind:u32) -> u32 = "win_glCreateShader"
+    fn source(id:u32,data:u64) = "win_source"
+    fn compile(id:u32) = "win_glCompileShader"
+    fn compiled(id:u32,key:u32,mut value:i32) = "win_glGetShaderiv"
+    fn linked(id:u32,key:u32,mut value:i32) = "win_glGetProgramiv"
+    fn attach(id:u32,shader:u32) = "win_glAttachShader"
+    fn delete_shader(id:u32) = "win_glDeleteShader"
+    fn link(id:u32) = "win_glLinkProgram"
+    fn bind(id:u32) = "win_glUseProgram"
+    fn location(id:u32,name:std.ffi.CStr) -> i32 = "win_glGetUniformLocation"
+    fn integer(slot:i32,n:i32) = "win_glUniform1i"
+    fn pair(slot:i32,x:f32,y:f32) = "win_glUniform2f"
+    fn quad(slot:i32,x:f32,y:f32,z:f32,w:f32) = "win_glUniform4f"
+    fn active(unit:u32) = "win_glActiveTexture"
+    fn gen_texture(n:i32,mut texture:u32) = "glGenTextures"
+    fn texture(kind:u32,id:u32) = "glBindTexture"
+    fn param(kind:u32,key:u32,value:i32) = "glTexParameteri"
+    fn image(kind:u32,level:i32,storage:i32,w:i32,h:i32,border:i32,fmt:u32,ty:u32,data:u64) = "glTexImage2D"
+    fn gen(n:i32,mut id:u32) = "win_glGenBuffers"
+    fn buffer(kind:u32,id:u32) = "win_glBindBuffer"
+    fn upload(kind:u32,len:i64,data:u64,usage:u32) = "win_glBufferData"
+    fn enable(slot:u32) = "win_glEnableVertexAttribArray"
+    fn attribute(slot:u32,n:i32,kind:u32,norm:u8,stride:i32,offset:u64) = "win_glVertexAttribPointer"
+    fn divisor(slot:u32,n:u32) = "win_glVertexAttribDivisor"
+    fn clear(mask:u32) = "glClear"
+    fn disable(key:u32) = "glDisable"
+    fn viewport(x:i32,y:i32,w:i32,h:i32) = "glViewport"
+    fn draw(mode:u32,first:i32,n:i32,count:i32) = "win_glDrawArraysInstanced"
+    fn error() -> u32 = "glGetError"
+    fn exp(v:f64) -> f64 = "exp"
+    fn sin(v:f64) -> f64 = "sin"
+    fn cos(v:f64) -> f64 = "cos"
+    fn sqrt(v:f64) -> f64 = "sqrt"
+    fn pow(x:f64,y:f64) -> f64 = "pow"
+    fn floor(v:f64) -> f64 = "floor"
+}
+
+priv fn stage(program:u32, kind:u32, file:i32) -> bool needs { Api } {
+    let shader = Api.shader(kind)
+    Api.source(shader,Api.asset(file))
+    Api.compile(shader)
+    let ok:i32 = 0
+    Api.compiled(shader,35713,mut ok)
+    if ok == 1 { Api.attach(program,shader) }
+    Api.delete_shader(shader)
+    ok == 1
+}
+priv fn field(slot:u32,n:i32,offset:u64) needs { Api } {
+    Api.enable(slot)
+    Api.attribute(slot,n,5126,0,36,offset)
+    Api.divisor(slot,1)
+}
+priv fn texture(unit:u32,file:i32,w:i32,h:i32,storage:i32,fmt:u32) needs { Api } {
+    let id:u32 = 0
+    Api.active(33984 + unit)
+    Api.gen_texture(1,mut id)
+    Api.texture(3553,id)
+    Api.param(3553,10241,9729)
+    Api.param(3553,10240,9729)
+    Api.param(3553,10243,33071)
+    Api.param(3553,10242,if unit == 0 { 10497 } else { 33071 })
+    Api.image(3553,0,storage,w,h,0,fmt,5121,Api.asset(file))
+}
+priv fn setup() -> u32 needs { Api } {
+    let id = Api.create()
+    if !stage(id,35633,3) || !stage(id,35632,4) { return 0 }
+    Api.link(id)
+    let ok:i32 = 0
+    Api.linked(id,35714,mut ok)
+    if ok != 1 { return 0 }
+    Api.bind(id)
+    Api.disable(3024)
+    let buf_id:u32 = 0
+    Api.gen(1,mut buf_id)
+    Api.buffer(34962,buf_id)
+    Api.upload(34962,272088,Api.asset(0),35044)
+    field(0,2,0)
+    field(1,3,8)
+    field(2,3,20)
+    field(3,1,32)
+    texture(0,1,3840,512,33321,6403)
+    texture(1,2,576,576,32856,6408)
+    Api.integer(Api.location(id,c"atlas"),0)
+    Api.integer(Api.location(id,c"iris"),1)
+    if Api.interval(0) == 0 || Api.error() != 0 { return 0 }
+    id
+}
+
+// The original geometry is measured in the 200 by 125 design space.
+priv fn clamp(v:f64,lo:f64,hi:f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+priv fn abs(x:f64) -> f64 { if x < 0.0 { -x } else { x } }
+priv fn dist(x:f64,y:f64) -> f64 needs { Api } { Api.sqrt(x*x+y*y) }
+@derive(Copy)
+priv struct Range { lo:f64, hi:f64 }
+priv fn bounds(x:f64) -> Range needs { Api } {
+    let lo:f64 = -100.0
+    let hi:f64 = 100.0
+    for k in 0..33 {
+        let j = k.to_f64() - 16.0
+        let u = (x+j)/81.0
+        let h = Api.pow(1.0-Api.pow(abs(u),2.38),0.59)
+        let m = 5.0*u+2.0*Api.sin(2.2*u)
+        let height = 1.8+20.5*Api.sqrt(clamp(1.0-(abs(j)-1.0)/13.5,0.0,1.0))
+        lo = std.num.max(lo,m-(34.0-2.0*u)*h+height)
+        hi = std.num.min(hi,m+(33.0+u)*h-height)
+    }
+    Range { lo, hi }
+}
+priv struct Eye {
+    seed:u64
+    time:f64 = 0.0
+    x:f64 = 0.0
+    y:f64 = 0.0
+    tx:f64 = 0.0
+    ty:f64 = 0.0
+    px:f64 = 0.0
+    py:f64 = 0.0
+    seen:bool = false
+    travel:f64 = 0.0
+    amount:f64 = 0.0
+    release:f64 = 0.0
+    last:f64 = 0.0
+    idle:f64 = 5.0
+    hit:f64 = -10.0
+    blink:f64 = 6.0
+    duration:f64 = 0.22
+    open:f64 = 1.0
+    wave:f64 = 44.0
+    energy:f64 = 0.0
+}
+@overflow(wrap)
+priv fn random(mut s:Eye) -> f64 {
+    s.seed = s.seed * 6364136223846793005 + 1
+    (s.seed >> 32).to_f64()/4294967296.0
+}
+priv fn reset(mut s:Eye) {
+    s.seen = false
+    s.travel = 0.0
+    s.release = 0.0
+    s.amount = 0.0
+    s.hit = -10.0
+    let r = random(mut s)
+    s.blink = s.time + 4.0 + 4.0*r
+}
+priv fn target(mut s:Eye,limits:[Range],u:f64,v:f64) {
+    s.tx = clamp(u,-1.0,1.0)*35.0
+    let r = limits[(s.tx+35.5).to_u64()]
+    s.ty = (r.lo+r.hi+clamp(v,-1.0,1.0)*(r.hi-r.lo))*0.5
+}
+priv fn point(mut s:Eye,limits:[Range],x:f64,y:f64,w:f64,h:f64) needs { Api } {
+    if s.seen {
+        let distance = dist(x-s.px,y-s.py)
+        if distance < 2.0 { return }
+        s.travel = std.num.min(0.22,s.travel+distance/std.num.min(w,h*1.6))
+    }
+    s.px = x
+    s.py = y
+    s.seen = true
+    s.last = s.time
+    s.idle = s.time+5.0
+    target(mut s,limits,2.0*x/w-1.0,2.0*y/h-1.0)
+}
+priv fn tick(mut s:Eye,limits:[Range],dt:f64) needs { Api } {
+    s.time += dt
+    let now = s.time
+    let idle = now-s.last
+    if now >= s.idle {
+        if random(mut s) < 0.32 {
+            target(mut s,limits,0.0,0.0)
+        } else {
+            let u = 1.88*random(mut s)-0.94
+            let v = 1.9*random(mut s)-0.95
+            target(mut s,limits,u,v)
+        }
+        let delay = 1.25+1.95*random(mut s)
+        s.idle = now+delay
+    }
+    if s.x != s.tx || s.y != s.ty {
+        let tau:f64 = if idle >= 5.0 { 0.053 } else { 0.084 }
+        let speed = 1.0-Api.exp(-dt/tau)
+        s.x += (s.tx-s.x)*speed
+        let b = limits[(s.x+35.5).to_u64()]
+        s.y = clamp(s.y+(s.ty-s.y)*speed,b.lo,b.hi)
+        if dist(s.x-s.tx,s.y-s.ty) < 0.08 {
+            s.x = s.tx
+            s.y = s.ty
+        }
+    }
+    if s.travel > 0.0 || s.release > 0.0 {
+        if idle < 0.135 {
+            s.amount += (1.0-Api.exp(-s.travel*24.0)-s.amount)*(1.0-Api.exp(-dt/0.095))
+            s.release = s.amount
+        } else {
+            let t = std.num.min(1.0,(idle-0.135)/0.95)
+            s.amount = s.release*(1.0-t)*(1.0-t)*(1.0+2.0*t)
+            if t == 1.0 {
+                s.travel = 0.0
+                s.release = 0.0
+            }
+        }
+        s.travel *= Api.exp(-dt/0.195)
+    }
+    let t = (now-s.blink)/s.duration
+    let pi:f64 = 3.141592653589793
+    s.open = 1.0
+    if t >= 1.0 {
+        let next_blink = now+4.0+4.0*random(mut s)
+        let duration = 0.178+0.075*random(mut s)
+        s.blink = next_blink
+        s.duration = duration
+    } else if t >= 0.0 {
+        s.open = if t < 0.38 { 0.5+0.5*Api.cos(pi*t/0.38) } else if t < 0.49 { 0.0 } else { 0.5-0.5*Api.cos(pi*(t-0.49)/0.51) }
+    }
+    let age = std.num.min(1.0,(now-s.hit)/0.62)
+    s.wave = 19.0+25.0*age
+    s.energy = if age < 1.0 { Api.sin(pi*age) } else { 0.0 }
+}
+
+priv fn run(id:u32) -> u8 needs { Api } {
+    let state = Api.location(id,c"state")
+    let pulse = Api.location(id,c"pulse")
+    let size = Api.location(id,c"size")
+    let limits:Vec<Range> = []
+    for k in 0..71 { limits.push(bounds(k.to_f64()-35.0)) }
+    let w:i32 = 0
+    let h:i32 = 0
+    let x:i32 = 0
+    let y:i32 = 0
+    let last = Api.now()
+    let due = last
+    let s = Eye { seed:(last*1000000.0).to_u64() }
+    let step:f64 = 1.0/60.0
+    while true {
+        let event = Api.next(due,mut w,mut h,mut x,mut y)
+        if event == -2 { return 5 }
+        if event < 0 { break }
+        if (event & 4) != 0 && Api.interval(0) == 0 { return 6 }
+        let now = Api.now()
+        let delta = now-last
+        last = now
+        if (event & 4) != 0 || delta > 0.25 { reset(mut s) }
+        if (event & 8) == 0 {
+            if (event & 1) != 0 { point(mut s,limits,x.to_f64(),y.to_f64(),w.to_f64(),h.to_f64()) }
+            if (event & 2) != 0 { s.hit = s.time }
+            tick(mut s,limits,std.num.min(delta,0.05))
+        }
+        let a = std.num.min(w,(h*8+2)/5)
+        let b = std.num.min(h,(w*5+4)/8)
+        Api.viewport((w-a)/2,(h-b+1)/2,a,b)
+        Api.pair(size,a.to_f32(),b.to_f32())
+        let epoch = Api.floor(s.time/256.0)
+        let radius = 13.5-9.6*s.amount
+        Api.quad(state,(s.time-256.0*epoch).to_f32(),s.x.to_f32(),s.y.to_f32(),s.open.to_f32())
+        Api.quad(pulse,radius.to_f32(),s.wave.to_f32(),s.energy.to_f32(),epoch.to_f32())
+        Api.clear(16384)
+        Api.draw(5,0,4,7558)
+        if Api.swap(Api.dc()) == 0 { return 4 }
+        Api.trace(delta,w,h,s.time,s.x,s.y,s.open,radius,s.energy)
+        due += step
+        if due <= now { due = now+step }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Api } {
+        let dc = Api.window()
+        defer Api.close()
+        if dc == 0 { return 2 }
+        let id = setup()
+        if id == 0 { return 3 }
+        run(id)
+    }
+}
+test "clamp and reset" {
+    let s = Eye { seed:1, travel:0.2, amount:1.0 }
+    reset(mut s)
+    assert s.blink >= 4.0 && s.blink <= 8.0
+    assert s.amount == 0.0 && s.travel == 0.0
+    assert clamp(2.0,-1.0,1.0) == 1.0
+}
