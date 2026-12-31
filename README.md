@@ -1,17 +1,25 @@
 # DinoEye Wallpapers
 
-Interactive ASCII eye wallpapers for Windows and Lively Wallpaper.
+Interactive ASCII eye wallpapers for Windows, Smiley and Lively Wallpaper.
+
+## Download wallpapers
+
+Every ZIP link below downloads the wallpaper file directly. Choose your edition and import the ZIP without extracting it.
 
 | Edition | Style | Download |
 | --- | --- | --- |
-| Red Iris Raptor Native v0.2.1 | Red and silver, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/Red-Iris-Raptor-DX12-InputFix.zip) |
-| DinoEye Amber Native v0.2.1 | Amber-gold, native Rust / DirectX 12, no WebView | [Native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/DinoEye-Amber-DX12-InputFix.zip) |
-| CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [CrimsonDinoEye.zip](releases/CrimsonDinoEye.zip) |
-| ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [ColoredDinoEye.zip](releases/ColoredDinoEye.zip) |
+| Red Iris Raptor Native v0.2.1 | Red and silver, native Rust / DirectX 12, no WebView | [Download native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/Red-Iris-Raptor-DX12-InputFix.zip) |
+| DinoEye Amber Native v0.2.1 | Amber-gold, native Rust / DirectX 12, no WebView | [Download native DX12 ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.2.1-native-inputfix/DinoEye-Amber-DX12-InputFix.zip) |
+| CrimsonDinoEye 1.0 | Red and silver ASCII, optimized WebGL renderer | [Download HTML ZIP](https://raw.githubusercontent.com/TrippedUp77/DinoEye-Wallpapers/main/releases/CrimsonDinoEye.zip) |
+| ColoredDinoEye 1.0 | Amber-gold iris, reptilian scales | [Download HTML ZIP](https://raw.githubusercontent.com/TrippedUp77/DinoEye-Wallpapers/main/releases/ColoredDinoEye.zip) |
+
+[View stable native release and release notes](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.1-native-inputfix).
+
+**Experimental only:** [Red Iris Raptor Blood research ZIP](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/download/v0.1.0-blood-research/Red-Iris-Raptor-Blood.zip) · [Research release details](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.1.0-blood-research). Not the recommended daily-use edition.
 
 ## MechaEyeRed
 
-MechaEyeRed is now an independent project. Visit its [dedicated repository](https://github.com/TrippedUp77/MechaEyeRed) for source, animated preview, and [downloads](https://github.com/TrippedUp77/MechaEyeRed/releases/tag/MechaEyeRed-v1.0). The original release and links remain available for historical compatibility.
+MechaEyeRed is now an independent project. Visit its [dedicated repository](https://github.com/TrippedUp77/MechaEyeRed) for source, animated preview, and [direct HTML ZIP download](https://github.com/TrippedUp77/MechaEyeRed/releases/download/MechaEyeRed-v1.0/MechaEyeRed.zip). The original release and links remain available for historical compatibility.
 
 ## Animated previews
 
